@@ -200,12 +200,12 @@ fn integrate_particle(self_p: Particle, accum: RuleAccum) -> Particle {
   let flock = alignment_force(accum.flock, p.vel) + cohesion_force(accum.flock);
   var force = separation_force(accum.separation) + flock + attraction_force(accum.attraction);
   @if(OVERLAP_DAMP) {
-    force /= 1.0 + accum.overlap.count;
+    force = nd::saturating_sum2(force, accum.overlap.count, 1.0);
   }
 
   // Poprawka tylko w prędkości; pozycja idzie za nią w tym samym kroku (p.pos += v * dt).
   let corr = nd::mean2(accum.overlap.push_sum, accum.overlap.count);
-  p.vel += corr / u.dt;
+  p.vel = nd::shift_vel(p.vel, corr, u.dt);
   var v = nd::rest_below(p.vel, u.velocity_threshold);
   v = nd::quad_drag(nd::kick(v, force, u.dt), u.friction, u.dt);
   v = nd::drive(v, u.target_speed, u.drive_rate, u.dt);

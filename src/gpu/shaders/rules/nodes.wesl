@@ -93,6 +93,11 @@ fn quad_drag(v: vec2<f32>, c: f32, dt: f32) -> vec2<f32> {
   return v / (1.0 + c * dt * length(v));
 }
 
+// Prędkość powiększona o tę, która w czasie `dt` daje przesunięcie `shift`.
+fn shift_vel(v: vec2<f32>, shift: vec2<f32>, dt: f32) -> vec2<f32> {
+  return v + shift / dt;
+}
+
 // -- misc --
 
 // sigmoida oparta na inverse sqrt o tej samej pochodnej w 0 co logistyczna
