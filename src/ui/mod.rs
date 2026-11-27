@@ -315,9 +315,11 @@ pub fn handle_mouse_input(
       }
       continue;
     }
-    // Zoom w trakcie powrotu z widoku struktury przejmuje kamerę.
-    if let Some(view) = view.as_mut() {
-      view.interrupt();
+    // Zoom w trakcie powrotu z widoku struktury przejmuje kamerę od bieżącej (pośredniej) skali.
+    if view.as_mut().is_some_and(|view| view.interrupt())
+      && let Projection::Orthographic(projection) = &*projection
+    {
+      main_camera.zoom_exponent = nearest_exponent(projection.scale, main_camera.zoom_base);
     }
     main_camera.zoom_exponent -= log_delta;
     if let Projection::Orthographic(projection) = &mut *projection {
@@ -346,18 +348,25 @@ pub fn handle_mouse_input(
     if structure_view || !mouse_button_input.pressed(MouseButton::Left) {
       continue;
     }
-    // Przeciąganie w trakcie powrotu z widoku struktury przejmuje kamerę.
-    if let Some(view) = view.as_mut() {
-      view.interrupt();
-    }
-    let Ok((_, projection, mut camera_transform)) = camera.single_mut() else {
+    let Ok((mut main_camera, projection, mut camera_transform)) = camera.single_mut() else {
       return;
     };
+    // Przeciąganie w trakcie powrotu z widoku struktury przejmuje kamerę od bieżącej skali.
+    if view.as_mut().is_some_and(|view| view.interrupt())
+      && let Projection::Orthographic(projection) = &*projection
+    {
+      main_camera.zoom_exponent = nearest_exponent(projection.scale, main_camera.zoom_base);
+    }
     if let Projection::Orthographic(projection) = &*projection {
       camera_transform.translation +=
         (event.delta * Vec2::new(-1.0, 1.0)).extend(0.0) * projection.scale;
     }
   }
+}
+
+/// Wykładnik dyskretnego zoomu najbliższy skali `scale` (`zoom_base^wykładnik`).
+fn nearest_exponent(scale: f32, base: f32) -> i32 {
+  (scale.ln() / base.ln()).round() as i32
 }
 
 #[cfg(test)]

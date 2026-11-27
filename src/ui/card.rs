@@ -55,7 +55,10 @@ impl Plugin for CardPlugin {
       .add_systems(Startup, (spawn_outline, spawn_card.after(super::init_ui)))
       .add_systems(
         Update,
-        (update_outline, update_card_content, place_card_system).chain(),
+        (update_outline, update_card_content, place_card_system)
+          .chain()
+          .after(super::element::clear_stale)
+          .after(super::element::pick_on_left_click),
       );
   }
 }
@@ -115,23 +118,43 @@ fn camera_scale(projection: &Projection) -> f32 {
 }
 
 /// Przebudowuje obrys przy zmianie elementu, wyniku albo skali kamery.
+/// Przesunięcie (wielokrotność świata) przenoszące `anchor` do obrazu torusa najbliższego środkowi
+/// kamery: kamera w widoku struktury stoi na rozwiniętym środku, który bywa poza światem.
+fn image_shift(observation: &Observation, anchor: Vec2, camera: Vec2) -> Vec2 {
+  let torus = observation.snapshot.torus();
+  let c = [f64::from(camera.x), f64::from(camera.y)];
+  let a = [f64::from(anchor.x), f64::from(anchor.y)];
+  let d = torus.delta(c, a);
+  Vec2::new((c[0] + d[0] - a[0]) as f32, (c[1] + d[1] - a[1]) as f32)
+}
+
 fn update_outline(
   picked: Res<Picked>,
   observed: Res<Observed>,
-  camera: Query<&Projection, With<MainCamera>>,
+  camera: Query<(&Projection, &GlobalTransform), With<MainCamera>>,
   mut meshes: ResMut<Assets<Mesh>>,
-  mut view: Query<(&Mesh2d, &mut Visibility), With<OutlineView>>,
+  mut view: Query<(&Mesh2d, &mut Visibility, &mut Transform), With<OutlineView>>,
   mut last: Local<Option<(Option<Element>, f32)>>,
 ) {
-  let per_pixel = camera.single().map_or(1.0, camera_scale);
+  let per_pixel = camera.single().map_or(1.0, |(p, _)| camera_scale(p));
+  let Ok((mesh, mut visibility, mut transform)) = view.single_mut() else {
+    return;
+  };
+  // Obrys w obrazie torusa najbliższym kamerze (co klatkę: kamera się porusza).
+  if let (Some(o), Some(element), Ok((_, camera))) = (&observed.0, picked.0, camera.single())
+    && let Some((anchor, _)) = element_anchor(o, element)
+  {
+    let shift = image_shift(o, anchor, camera.translation().truncate());
+    if transform.translation.truncate() != shift {
+      transform.translation.x = shift.x;
+      transform.translation.y = shift.y;
+    }
+  }
   let state = (picked.0, per_pixel);
   if *last == Some(state) && !observed.is_changed() {
     return;
   }
   *last = Some(state);
-  let Ok((mesh, mut visibility)) = view.single_mut() else {
-    return;
-  };
   let geometry = match (&observed.0, picked.0) {
     (Some(o), Some(element)) => outline_geometry(o, element, per_pixel),
     _ => Geometry::default(),
@@ -209,11 +232,19 @@ fn update_card_content(
     return;
   }
   let observation = observed.0.as_ref();
-  let content = match (observation, picked.0) {
-    (Some(o), Some(element)) => element_text(o, element),
-    _ => String::new(),
+  let text_changed = picked.is_changed() || observed.is_changed();
+  let content = if text_changed {
+    match (observation, picked.0) {
+      (Some(o), Some(element)) => element_text(o, element),
+      _ => String::new(),
+    }
+  } else {
+    String::new()
   };
-  if let Ok(mut text) = text.single_mut()
+  // Tekst (dla cząstki z przeszukaniem sąsiadów) tylko przy zmianie elementu albo wyniku; paleta
+  // zmienia tylko pasek.
+  if text_changed
+    && let Ok(mut text) = text.single_mut()
     && text.0 != content
   {
     text.0 = content;
@@ -315,6 +346,7 @@ fn place_card_system(
     let observation = observed.0.as_ref()?;
     let (camera, transform, projection) = camera.single().ok()?;
     let (anchor, radius) = element_anchor(observation, element)?;
+    let anchor = anchor + image_shift(observation, anchor, transform.translation().truncate());
     let screen = camera
       .world_to_viewport(transform, anchor.extend(0.0))
       .ok()?;

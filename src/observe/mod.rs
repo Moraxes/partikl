@@ -168,13 +168,19 @@ enum Purpose {
   Analysis,
 }
 
+/// Bajty readbacku z metką: po co, krok i pokolenia z chwili prośby (niezgodne są odrzucane).
 struct Delivery {
   purpose: Purpose,
   step: u64,
+  epoch: u64,
+  request: u64,
   bytes: Vec<u8>,
 }
 
-/// Stan podglądu: historia, readbacki w drodze, analiza w tle.
+/// Stan podglądu: historia, readbacki w drodze, praca w tle.
+///
+/// Pokolenia unieważniają wyniki, które przyszły za późno: `epoch` rośnie przy nowym stanie
+/// cząstek (klawisz T), `request` przy każdej prośbie o analizę i przy wznowieniu.
 #[derive(Resource)]
 pub struct Observer {
   pub params: Params,
@@ -182,7 +188,12 @@ pub struct Observer {
   inbox: Arc<Mutex<Vec<Delivery>>>,
   history_in_flight: bool,
   last_frame_step: Option<u64>,
-  task: Option<Task<Observation>>,
+  epoch: u64,
+  request: u64,
+  /// Migawki historii dekodowane w tle: (pokolenie stanu, migawka).
+  frames: Vec<Task<(u64, Frame)>>,
+  /// Analiza w tle: (prośba, wynik).
+  task: Option<Task<(u64, Observation)>>,
   /// Analiza w toku (readback albo zadanie w tle).
   pub busy: bool,
 }
@@ -196,6 +207,9 @@ impl Default for Observer {
       inbox: Arc::default(),
       history_in_flight: false,
       last_frame_step: None,
+      epoch: 0,
+      request: 0,
+      frames: Vec::new(),
       task: None,
       busy: false,
     }
@@ -216,12 +230,12 @@ impl Plugin for ObservePlugin {
       .add_systems(
         Update,
         (
-          forget_history.run_if(on_message::<RerollState>),
+          forget_state.run_if(on_message::<RerollState>),
           request_frame
             .run_if(in_state(SimState::Running))
             .run_if(resource_exists::<GpuSim>),
           receive.run_if(resource_exists::<GpuSim>),
-          finish_analysis,
+          finish_tasks,
           apply_view.run_if(resource_exists::<GpuSim>),
         )
           .chain(),
@@ -237,15 +251,22 @@ fn spawn_readback(
   step: u64,
 ) {
   let inbox = observer.inbox.clone();
+  let (epoch, request) = (observer.epoch, observer.request);
   commands
     .spawn(ReadbackOnce::buffer(sim.state.clone()))
-    .observe(move |event: On<ReadbackComplete>| {
-      inbox.lock().unwrap().push(Delivery {
-        purpose,
-        step,
-        bytes: event.data.clone(),
-      });
-    });
+    .observe(
+      move |mut event: On<ReadbackComplete>, mut commands: Commands| {
+        inbox.lock().unwrap().push(Delivery {
+          purpose,
+          step,
+          epoch,
+          request,
+          bytes: std::mem::take(&mut event.data),
+        });
+        // `ReadbackOnce` zdejmuje tylko komponent: encja zostałaby na zawsze.
+        commands.entity(event.entity).despawn();
+      },
+    );
 }
 
 fn request_frame(
@@ -265,6 +286,14 @@ fn request_frame(
   }
 }
 
+/// Prośba o analizę bieżącego (zatrzymanego) stanu.
+fn ask_for_analysis(commands: &mut Commands, observer: &mut Observer, sim: &GpuSim, step: u64) {
+  observer.request += 1;
+  observer.task = None;
+  spawn_readback(commands, observer, sim, Purpose::Analysis, step);
+  observer.busy = true;
+}
+
 fn request_analysis(
   mut commands: Commands,
   mut observer: ResMut<Observer>,
@@ -272,14 +301,7 @@ fn request_analysis(
   params: Res<GpuParams>,
 ) {
   let Some(sim) = sim else { return };
-  spawn_readback(
-    &mut commands,
-    &observer,
-    &sim,
-    Purpose::Analysis,
-    params.step_count,
-  );
-  observer.busy = true;
+  ask_for_analysis(&mut commands, &mut observer, &sim, params.step_count);
 }
 
 fn forget_analysis(
@@ -287,70 +309,109 @@ fn forget_analysis(
   mut observed: ResMut<Observed>,
   mut selection: ResMut<Selection>,
 ) {
+  observer.request += 1;
   observer.task = None;
   observer.busy = false;
   observed.0 = None;
   selection.0 = None;
 }
 
-fn forget_history(
+/// Nowy stan cząstek (T): historia od zera, wyniki w drodze nieważne; na pauzie nowa analiza.
+fn forget_state(
+  mut commands: Commands,
   mut observer: ResMut<Observer>,
   mut observed: ResMut<Observed>,
   mut selection: ResMut<Selection>,
+  sim: Option<Res<GpuSim>>,
+  params: Res<GpuParams>,
+  state: Res<State<SimState>>,
 ) {
+  observer.epoch += 1;
   observer.history.clear();
+  observer.frames.clear();
+  observer.history_in_flight = false;
   observer.last_frame_step = None;
   observed.0 = None;
   selection.0 = None;
+  if *state.get() == SimState::Paused
+    && let Some(sim) = sim
+  {
+    ask_for_analysis(&mut commands, &mut observer, &sim, params.step_count);
+  } else {
+    observer.task = None;
+    observer.busy = false;
+  }
 }
 
-fn receive(mut observer: ResMut<Observer>, sim: Res<GpuSim>, state: Res<State<SimState>>) {
+fn receive(mut observer: ResMut<Observer>, sim: Res<GpuSim>) {
   let deliveries = std::mem::take(&mut *observer.inbox.lock().unwrap());
+  let (world, types) = (sim.geometry.world, sim.num_types as usize);
   for delivery in deliveries {
-    let particles: Vec<GpuParticle> = bytemuck::pod_collect_to_vec(&delivery.bytes);
-    let snap = snapshot(
-      &particles,
-      sim.geometry.world,
-      sim.num_types as usize,
-      delivery.step,
-    );
+    if delivery.purpose == Purpose::History {
+      observer.history_in_flight = false;
+    }
+    let stale = delivery.epoch != observer.epoch
+      || (delivery.purpose == Purpose::Analysis && delivery.request != observer.request);
+    if stale {
+      continue;
+    }
+    // Dekodowanie i analiza w tle: przy 1M cząstek to dziesiątki MB kopii.
+    let pool = AsyncComputeTaskPool::get();
     match delivery.purpose {
       Purpose::History => {
-        observer.history_in_flight = false;
-        observer.history.push(Frame::from_snapshot(&snap));
+        let epoch = delivery.epoch;
+        observer.frames.push(pool.spawn(async move {
+          let particles: Vec<GpuParticle> = bytemuck::pod_collect_to_vec(&delivery.bytes);
+          let snap = snapshot(&particles, world, types, delivery.step);
+          (epoch, Frame::from_snapshot(&snap))
+        }));
       }
       Purpose::Analysis => {
-        // Wznowione, zanim readback wrócił: wynik byłby nieaktualny.
-        if *state.get() != SimState::Paused {
-          continue;
-        }
         let history = observer.history.clone();
         let params = observer.params;
-        observer.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+        let request = delivery.request;
+        observer.task = Some(pool.spawn(async move {
+          let particles: Vec<GpuParticle> = bytemuck::pod_collect_to_vec(&delivery.bytes);
+          let snap = snapshot(&particles, world, types, delivery.step);
           let analysis = partikl_analysis::analyze(&snap, &history, &params);
-          Observation {
-            analysis,
-            snapshot: snap,
-          }
+          (
+            request,
+            Observation {
+              analysis,
+              snapshot: snap,
+            },
+          )
         }));
       }
     }
   }
 }
 
-fn finish_analysis(
+fn finish_tasks(
   mut observer: ResMut<Observer>,
   mut observed: ResMut<Observed>,
   mut selection: ResMut<Selection>,
 ) {
+  let observer = &mut *observer;
+  let mut pending = Vec::new();
+  for mut task in std::mem::take(&mut observer.frames) {
+    match check_ready(&mut task) {
+      Some((epoch, frame)) if epoch == observer.epoch => observer.history.push(frame),
+      Some(_) => {}
+      None => pending.push(task),
+    }
+  }
+  observer.frames = pending;
   let Some(task) = observer.task.as_mut() else {
     return;
   };
-  if let Some(observation) = check_ready(task) {
+  if let Some((request, observation)) = check_ready(task) {
     observer.task = None;
-    observer.busy = false;
-    observed.0 = Some(Arc::new(observation));
-    selection.0 = None;
+    if request == observer.request {
+      observer.busy = false;
+      observed.0 = Some(Arc::new(observation));
+      selection.0 = None;
+    }
   }
 }
 

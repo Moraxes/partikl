@@ -168,13 +168,16 @@ impl StructureView {
   }
 
   /// Użytkownik przejął kamerę w trakcie powrotu (przesunięcie, kółko): kończy powrót bez
-  /// dochodzenia do zapamiętanego widoku. W widoku struktury nic nie robi.
-  pub fn interrupt(&mut self) {
+  /// dochodzenia do zapamiętanego widoku. W widoku struktury nic nie robi. Zwraca, czy przerwał
+  /// powrót (skala kamery jest wtedy pośrednia i wołający dopasowuje do niej `zoom_exponent`).
+  pub fn interrupt(&mut self) -> bool {
     if self.returning {
       self.transition = None;
       self.saved = None;
       self.returning = false;
+      return true;
     }
+    false
   }
 }
 

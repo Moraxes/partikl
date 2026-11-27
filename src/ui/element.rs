@@ -169,7 +169,7 @@ pub fn element_anchor(observation: &Observation, element: Element) -> Option<(Ve
 }
 
 /// Lewy przycisk w widoku struktury: wybiera element pod kursorem, a w pustym miejscu zamyka kartę.
-fn pick_on_left_click(
+pub(super) fn pick_on_left_click(
   mouse: Res<ButtonInput<MouseButton>>,
   cursor: Res<CursorWorld>,
   observed: Res<Observed>,
@@ -195,7 +195,7 @@ fn pick_on_left_click(
 
 /// Zamyka kartę, gdy zmienia się wybór struktury albo wynik analizy (indeksy elementów
 /// przestają znaczyć to samo).
-fn clear_stale(
+pub(super) fn clear_stale(
   selection: Res<Selection>,
   observed: Res<Observed>,
   mut picked: ResMut<Picked>,
