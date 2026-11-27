@@ -136,7 +136,7 @@ pub fn handle_inspect_keys(
 }
 
 /// Pozycja kursora w świecie (kamera `MainCamera`) i rozmiar piksela w jednostkach świata.
-fn track_cursor(
+pub(super) fn track_cursor(
   windows: Query<&Window, With<PrimaryWindow>>,
   cameras: Query<(&Camera, &GlobalTransform, &Projection), With<MainCamera>>,
   mut cursor: ResMut<CursorWorld>,
@@ -185,7 +185,7 @@ pub fn pick_structure(
 }
 
 /// Prawy przycisk: wybiera strukturę pod kursorem, gdzie indziej odznacza. Tylko gdy jest wynik.
-fn pick_on_right_click(
+pub(super) fn pick_on_right_click(
   mouse: Res<ButtonInput<MouseButton>>,
   cursor: Res<CursorWorld>,
   observed: Res<Observed>,

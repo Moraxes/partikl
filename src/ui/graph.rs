@@ -21,6 +21,8 @@ pub const EDGE_WIDTH: f32 = 0.6;
 pub const NODE_RADIUS_PER_SQRT: f32 = 0.8;
 /// Liczba boków wielokąta węzła.
 pub const NODE_SIDES: usize = 12;
+/// Liczba boków pierścienia obrysu.
+pub const RING_SIDES: usize = 40;
 /// Wysokość warstwy grafu: nad cząstkami (z = 0).
 pub const GRAPH_Z: f32 = 10.0;
 /// Stabilność (σ_d / ⟨d⟩), od której krawędź jest najbardziej przezroczysta.
@@ -92,7 +94,7 @@ impl Geometry {
     self.indices.is_empty()
   }
 
-  fn quad(&mut self, corners: [Vec2; 4], color: LinearRgba) {
+  pub(super) fn quad(&mut self, corners: [Vec2; 4], color: LinearRgba) {
     let base = self.positions.len() as u32;
     for corner in corners {
       self.positions.push([corner.x, corner.y, 0.0]);
@@ -105,11 +107,35 @@ impl Geometry {
 
   /// Odcinek `a`–`b` jako prostokąt o grubości `EDGE_WIDTH`; zerowej długości pomija.
   fn segment(&mut self, a: Vec2, b: Vec2, color: LinearRgba) {
+    self.thick_segment(a, b, EDGE_WIDTH, color);
+  }
+
+  /// Odcinek `a`–`b` jako prostokąt o grubości `width`; zerowej długości pomija.
+  pub(super) fn thick_segment(&mut self, a: Vec2, b: Vec2, width: f32, color: LinearRgba) {
     let Some(dir) = (b - a).try_normalize() else {
       return;
     };
-    let side = dir.perp() * (0.5 * EDGE_WIDTH);
+    let side = dir.perp() * (0.5 * width);
     self.quad([a - side, b - side, b + side, a + side], color);
+  }
+
+  /// Pierścień o promieniu wewnętrznym `radius` i grubości `width` (wielokąt `RING_SIDES` boków).
+  pub(super) fn ring(&mut self, center: Vec2, radius: f32, width: f32, color: LinearRgba) {
+    let at = |k: usize, r: f32| {
+      let angle = std::f32::consts::TAU * k as f32 / RING_SIDES as f32;
+      center + Vec2::new(angle.cos(), angle.sin()) * r
+    };
+    for k in 0..RING_SIDES {
+      self.quad(
+        [
+          at(k, radius),
+          at(k, radius + width),
+          at(k + 1, radius + width),
+          at(k + 1, radius),
+        ],
+        color,
+      );
+    }
   }
 
   /// Wielokąt foremny o `NODE_SIDES` bokach (wachlarz od środka).
@@ -132,7 +158,7 @@ impl Geometry {
     }
   }
 
-  fn into_mesh(self) -> Mesh {
+  pub(super) fn into_mesh(self) -> Mesh {
     Mesh::new(
       PrimitiveTopology::TriangleList,
       RenderAssetUsages::default(),
@@ -162,15 +188,9 @@ fn edge_color(bond: Option<&Bond>) -> LinearRgba {
   base.with_alpha(alpha)
 }
 
-/// Krawędź jako jeden odcinek albo, gdy idzie przez szew torusa, dwa: od `a` w stronę obrazu `b`
-/// i od `b` w stronę obrazu `a` (każdy kawałek wychodzi poza świat, gdzie kamera widzi kopię).
-fn add_edge(
-  geometry: &mut Geometry,
-  torus: Torus,
-  centers: &[[f64; 2]],
-  edge: &Edge,
-  color: LinearRgba,
-) {
+/// Kawałki krawędzi: jeden odcinek albo, gdy idzie przez szew torusa, dwa: od `a` w stronę obrazu
+/// `b` i od `b` w stronę obrazu `a` (każdy kawałek wychodzi poza świat, gdzie kamera widzi kopię).
+pub(super) fn edge_pieces(torus: Torus, centers: &[[f64; 2]], edge: &Edge) -> Vec<(Vec2, Vec2)> {
   let a = centers[edge.a as usize];
   let b = centers[edge.b as usize];
   let delta = torus.delta_through(a, b, edge.image);
@@ -180,10 +200,21 @@ fn add_edge(
   );
   let delta = Vec2::new(delta[0] as f32, delta[1] as f32);
   if edge.image == [0, 0] {
-    geometry.segment(pa, pb, color);
+    vec![(pa, pb)]
   } else {
-    geometry.segment(pa, pa + delta, color);
-    geometry.segment(pb, pb - delta, color);
+    vec![(pa, pa + delta), (pb, pb - delta)]
+  }
+}
+
+fn add_edge(
+  geometry: &mut Geometry,
+  torus: Torus,
+  centers: &[[f64; 2]],
+  edge: &Edge,
+  color: LinearRgba,
+) {
+  for (a, b) in edge_pieces(torus, centers, edge) {
+    geometry.segment(a, b, color);
   }
 }
 

@@ -14,8 +14,11 @@ use crate::gpu::{
 use crate::observe::ColorMode;
 use crate::options::{RuleSchema, SimOptions, SimState};
 
+mod card;
+mod element;
 mod graph;
 mod inspect;
+mod view;
 
 pub use graph::GraphMode;
 pub use inspect::ViewState;
@@ -26,7 +29,13 @@ impl Plugin for UiPlugin {
   fn build(&self, app: &mut App) {
     app
       .add_plugins(FrameTimeDiagnosticsPlugin::default())
-      .add_plugins((inspect::InspectPlugin, graph::GraphPlugin))
+      .add_plugins((
+        inspect::InspectPlugin,
+        graph::GraphPlugin,
+        view::ViewPlugin,
+        element::ElementPlugin,
+        card::CardPlugin,
+      ))
       .add_systems(Startup, init_ui)
       .add_systems(
         Update,
@@ -116,7 +125,7 @@ pub fn hud_text(
     })
     .collect();
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\ncolors {}  V\ngraph {}  G\npanel {}  L\nselect  Tab / right click\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\ncolors {}  V\ngraph {}  G\npanel {}  L\nselect  Tab / right click\nelement  left click\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     view.colors.label(),
@@ -267,13 +276,19 @@ pub fn handle_keyboard_input(
   }
 }
 
+/// Wejście myszy: kółko (zoom), lewy przycisk (przeciąganie widoku). W widoku struktury
+/// (`StructureView::active`) kółko skaluje ciągle względem środka struktury (mnożnik `zoom_base`
+/// na ząbek, bez zmiany `zoom_exponent`), a lewy przycisk nie przesuwa kamery ani nie blokuje
+/// kursora: służy do wyboru elementu (`element`).
 pub fn handle_mouse_input(
   mut mouse_wheel_events: MessageReader<MouseWheel>,
   mut mouse_motion_events: MessageReader<MouseMotion>,
   mouse_button_input: Res<ButtonInput<MouseButton>>,
   mut cursor_options: Query<&mut CursorOptions, With<PrimaryWindow>>,
   mut camera: Query<(&mut MainCamera, &mut Projection, &mut Transform)>,
+  mut view: Option<ResMut<view::StructureView>>,
 ) {
+  let structure_view = view.as_ref().is_some_and(|v| v.active());
   for event in mouse_wheel_events.read() {
     let log_delta = match event {
       MouseWheel {
@@ -290,6 +305,20 @@ pub fn handle_mouse_input(
     let Ok((mut main_camera, mut projection, _)) = camera.single_mut() else {
       return;
     };
+    if structure_view {
+      let factor = main_camera.zoom_base.powi(-log_delta);
+      if let Projection::Orthographic(projection) = &mut *projection {
+        projection.scale *= factor;
+      }
+      if let Some(view) = view.as_mut() {
+        view.zoom_by(factor);
+      }
+      continue;
+    }
+    // Zoom w trakcie powrotu z widoku struktury przejmuje kamerę.
+    if let Some(view) = view.as_mut() {
+      view.interrupt();
+    }
     main_camera.zoom_exponent -= log_delta;
     if let Projection::Orthographic(projection) = &mut *projection {
       projection.scale = main_camera.zoom_base.powf(main_camera.zoom_exponent as f32);
@@ -297,7 +326,8 @@ pub fn handle_mouse_input(
   }
 
   // Przeciąganie lewym przyciskiem: kursor zablokowany i ukryty, dopóki przycisk jest wciśnięty.
-  if mouse_button_input.just_pressed(MouseButton::Left) {
+  // W widoku struktury lewy przycisk wybiera element, więc nie przeciąga.
+  if mouse_button_input.just_pressed(MouseButton::Left) && !structure_view {
     let Ok(mut cursor) = cursor_options.single_mut() else {
       return;
     };
@@ -313,8 +343,12 @@ pub fn handle_mouse_input(
   }
 
   for event in mouse_motion_events.read() {
-    if !mouse_button_input.pressed(MouseButton::Left) {
+    if structure_view || !mouse_button_input.pressed(MouseButton::Left) {
       continue;
+    }
+    // Przeciąganie w trakcie powrotu z widoku struktury przejmuje kamerę.
+    if let Some(view) = view.as_mut() {
+      view.interrupt();
     }
     let Ok((_, projection, mut camera_transform)) = camera.single_mut() else {
       return;

@@ -18,6 +18,7 @@ mod default_rules;
 mod engine;
 mod force_scales;
 mod force_split;
+mod hypotheses;
 mod macro_stats;
 mod observe;
 mod record;
