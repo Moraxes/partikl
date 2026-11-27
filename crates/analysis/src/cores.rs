@@ -53,6 +53,24 @@ impl Bounds {
     })
   }
 
+  /// Dolne i górne oszacowanie kwadratu odległości na płaszczyźnie (bez torusa) między punktami
+  /// obu prostokątów; puste prostokąty (bez prędkości w metryce) dają zera.
+  fn planar_range(&self, other: &Bounds) -> (f64, f64) {
+    if self.lo[0] > self.hi[0] || other.lo[0] > other.hi[0] {
+      return (0.0, 0.0);
+    }
+    let (mut near2, mut far2) = (0.0, 0.0);
+    for k in 0..2 {
+      let gap = (other.lo[k] - self.hi[k])
+        .max(self.lo[k] - other.hi[k])
+        .max(0.0);
+      let span = (other.hi[k] - self.lo[k]).max(self.hi[k] - other.lo[k]);
+      near2 += gap * gap;
+      far2 += span * span;
+    }
+    (near2, far2)
+  }
+
   /// Dolne i górne oszacowanie kwadratu odległości po torusie między punktami obu prostokątów.
   fn dist2_range(&self, other: &Bounds, torus: Torus) -> (f64, f64) {
     let (mut near2, mut far2) = (0.0, 0.0);
@@ -80,6 +98,9 @@ struct Cell {
   core_len: u32,
   bounds: Bounds,
   core_bounds: Bounds,
+  /// Prostokąty przeskalowanych prędkości (wszystkich i rdzeniowych); puste bez prędkości.
+  vel_bounds: Bounds,
+  core_vel_bounds: Bounds,
 }
 
 impl Cell {
@@ -249,6 +270,17 @@ impl Cells {
           core_len: 0,
           bounds: Bounds::of(&pos[at..at + run.len()]),
           core_bounds: Bounds::EMPTY,
+          vel_bounds: if scaled_vel.is_empty() {
+            Bounds::EMPTY
+          } else {
+            Bounds::of(
+              &run
+                .iter()
+                .map(|e| scaled_vel[e.row as usize])
+                .collect::<Vec<_>>(),
+            )
+          },
+          core_vel_bounds: Bounds::EMPTY,
         });
         at += run.len();
       }
@@ -328,7 +360,17 @@ impl Cells {
         if d == c {
           continue;
         }
-        for j in self.cells[d].points() {
+        let cell = &self.cells[d];
+        let (lo, hi) = Bounds::point(self.pos[i]).dist2_range(&cell.bounds, self.torus);
+        let (vlo, vhi) = Bounds::point(self.vel[i]).planar_range(&cell.vel_bounds);
+        if lo + vlo > eps2 * (1.0 + MARGIN) {
+          continue;
+        }
+        if hi + vhi <= eps2 * (1.0 - MARGIN) {
+          count += cell.len as usize;
+          continue;
+        }
+        for j in cell.points() {
           if self.dist2(i, j) <= eps2 {
             count += 1;
             if count >= min_pts {
@@ -407,6 +449,9 @@ impl Cells {
       }
       cell.core_len = (front - cell.start as usize) as u32;
       cell.core_bounds = Bounds::of(&self.pos[cell.core_points()]);
+      if !self.vel.is_empty() {
+        cell.core_vel_bounds = Bounds::of(&self.vel[cell.core_points()]);
+      }
     }
   }
 
@@ -427,11 +472,14 @@ impl Cells {
             continue;
           }
           let (lo, hi) = a.core_bounds.dist2_range(&b.core_bounds, self.torus);
-          if lo > eps2 * (1.0 + MARGIN) {
+          let (vlo, vhi) = a.core_vel_bounds.planar_range(&b.core_vel_bounds);
+          if lo + vlo > eps2 * (1.0 + MARGIN) {
             continue;
           }
           let (pa, pb) = (&self.pos[a.core_points()], &self.pos[b.core_points()]);
-          let pair = if self.with_velocity() {
+          let pair = if self.with_velocity() && hi + vhi <= eps2 * (1.0 - MARGIN) {
+            Some((pa[0], pb[0]))
+          } else if self.with_velocity() {
             a.core_points().find_map(|i| {
               b.core_points()
                 .find(|&j| self.dist2(i, j) <= eps2)
@@ -476,7 +524,14 @@ impl Cells {
             }
             let limit = best.map_or(eps2, |b| b.0);
             let (lo, _) = Bounds::point(p).dist2_range(&other.core_bounds, self.torus);
-            if lo > limit * (1.0 + MARGIN) {
+            let vlo = if self.with_velocity() {
+              Bounds::point(self.vel[i])
+                .planar_range(&other.core_vel_bounds)
+                .0
+            } else {
+              0.0
+            };
+            if lo + vlo > limit * (1.0 + MARGIN) {
               continue;
             }
             for j in other.core_points() {

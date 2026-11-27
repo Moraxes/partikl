@@ -683,3 +683,97 @@ fn label_color_hue(h: f32) -> [u8; 3] {
   let c = |v: f32| (55.0 + 200.0 * v) as u8;
   [c(r), c(g), c(b)]
 }
+
+/// Czas analizy (ostatnia zapisana migawka z historią) w wariantach: bez hierarchii, z hierarchią,
+/// z metryką z prędkością; osobno etapy (DBSCAN, hierarchia, trwałość).
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, czyta .cache/probe/"]
+fn probe_timing() {
+  use partikl_analysis::cores::find_cores;
+  use partikl_analysis::hierarchy::density_cores;
+  use partikl_analysis::persistence::particle_persistence;
+  let rec = Recording::read(&cache_path(&spec_path()));
+  let base = super::structures::analysis_params();
+  let step = rec.frames.last().unwrap().step;
+  let (snapshot, history) = rec.at(step, &base);
+  let time = |f: &dyn Fn()| {
+    f();
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+      f();
+    }
+    started.elapsed() / 3
+  };
+  for (name, params) in [
+    (
+      "bez hierarchii",
+      Params {
+        hierarchy: false,
+        ..base
+      },
+    ),
+    (
+      "hierarchia",
+      Params {
+        hierarchy: true,
+        ..base
+      },
+    ),
+    (
+      "hierarchia + τ 0,05",
+      Params {
+        hierarchy: true,
+        velocity_tau: 0.05,
+        ..base
+      },
+    ),
+    (
+      "bez hierarchii + τ 0,05",
+      Params {
+        hierarchy: false,
+        velocity_tau: 0.05,
+        ..base
+      },
+    ),
+  ] {
+    let total = time(&|| {
+      analyze(&snapshot, &history, &params);
+    });
+    let dbscan = time(&|| {
+      find_cores(&snapshot, &params);
+    });
+    let tree = time(&|| {
+      density_cores(&snapshot, &params);
+    });
+    let cores = find_cores(&snapshot, &params);
+    let persistence = time(&|| {
+      particle_persistence(&snapshot, &history, &cores, &params);
+    });
+    eprintln!(
+      "{} cząstek, {name}: analiza {total:.0?} (DBSCAN {dbscan:.0?}, hierarchia {tree:.0?}, trwałość {persistence:.0?})",
+      snapshot.len()
+    );
+  }
+}
+
+/// Czas DBSCAN-u na każdym poziomie hierarchii (z `STRUCT_ANALYSIS`).
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, czyta .cache/probe/"]
+fn probe_level_timing() {
+  use partikl_analysis::cores::find_cores;
+  use partikl_analysis::hierarchy::levels;
+  let rec = Recording::read(&cache_path(&spec_path()));
+  let params = super::structures::analysis_params();
+  let step = rec.frames.last().unwrap().step;
+  let (snapshot, _) = rec.at(step, &params);
+  for eps in levels(&params) {
+    let p = Params { eps, ..params };
+    let started = std::time::Instant::now();
+    let cores = find_cores(&snapshot, &p);
+    eprintln!(
+      "eps {eps:.1}: {:.0?}, jąder {}",
+      started.elapsed(),
+      cores.cores.len()
+    );
+  }
+}

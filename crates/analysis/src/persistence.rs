@@ -1,7 +1,8 @@
 //! Trwałość przynależności cząstek (zadanie 098): jak często cząstka była w tym samym jądrze co
 //! teraz. Oddziela trwały szkielet struktury od cząstek, które przez nią tylko przepływają.
 //!
-//! - Jądra liczone są DBSCAN-em (`cores::find_cores`) w każdej migawce okna historii przed bieżącą.
+//! - Jądra liczone są DBSCAN-em (`cores::find_cores`, bez prędkości w metryce) w każdej migawce
+//!   okna historii przed bieżącą.
 //! - Dawne jądro odpowiada obecnemu, w którym jest najwięcej jego (dawnych) członków — jądro jako
 //!   miejsce, nie zbiór cząstek: odpływ i dopływ części cząstek nie zrywa odpowiedniości.
 //! - Trwałość cząstki obecnie w jądrze to udział migawek okna, w których była w jądrze
@@ -51,7 +52,12 @@ pub fn particle_persistence(
         species: species.clone(),
         id: (0..n as u32).collect(),
       },
-      params,
+      // Jądra migawek zawsze bez prędkości w metryce: migawka ma tylko chwilową prędkość (bez
+      // średniej z okna), a metryka 4D jest kilka razy droższa.
+      &Params {
+        velocity_tau: 0.0,
+        ..*params
+      },
     )
     .labels;
     // Głosy: (dawne jądro, obecne jądro) → liczba wspólnych cząstek.

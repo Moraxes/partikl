@@ -70,7 +70,21 @@ pub fn density_cores(snapshot: &Snapshot, params: &Params) -> (CoreSet, DensityT
   let eps = levels(params);
   let sets: Vec<CoreSet> = eps
     .iter()
-    .map(|&e| find_cores(snapshot, &Params { eps: e, ..*params }))
+    .map(|&e| {
+      // Metryka z prędkością: tolerancja prędkości eps/τ (przy domyślnych 5 / 0,05 = 100 j/s)
+      // taka sama na każdym poziomie, więc τ skaluje się z promieniem. Przy stałym τ najmniejsze
+      // promienie wymagałyby |Δv| poniżej kilkunastu j/s (prawie każda para za daleko, a siatka 4D
+      // drobna i kosztowna).
+      let velocity_tau = params.velocity_tau * e / params.eps;
+      find_cores(
+        snapshot,
+        &Params {
+          eps: e,
+          velocity_tau,
+          ..*params
+        },
+      )
+    })
     .collect();
   let n = snapshot.len();
   let min = params.hierarchy_min_cluster;

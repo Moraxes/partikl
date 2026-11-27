@@ -29,7 +29,8 @@ pub struct Params {
   /// DBSCAN z prędkością: sąsiedzi to pary z |Δx|² + (τ·|Δv|)² ≤ eps² (τ w sekundach; 0 wyłącza).
   /// Prędkość to średnia z migawek okna historii (bez historii chwilowa). Rozdziela strumienie
   /// mijające się w tym samym miejscu; sąsiedzi w wirze mają małe Δv (ω·odległość), więc wiry
-  /// zostają w całości.
+  /// zostają w całości. W hierarchii gęstości τ skaluje się z promieniem poziomu (stała tolerancja
+  /// prędkości eps/τ, przy domyślnych 100 j/s).
   pub velocity_tau: f64,
   /// Zasięg krawędzi grafów jąder (40 plus promienie jąder).
   pub edge_range: f64,
