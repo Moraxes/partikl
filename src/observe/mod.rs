@@ -224,6 +224,34 @@ impl Default for Observer {
   }
 }
 
+/// τ metryki z prędkością (klawisz M): sąsiedzi w DBSCAN to pary z |Δx|² + (τ·|Δv̄|)² ≤ eps²
+/// (`Params::velocity_tau`).
+pub const VELOCITY_TAU: f64 = 0.05;
+
+/// Klawisz M: metryka z prędkością w jądrach włączona albo wyłączona; na pauzie nowa analiza.
+fn toggle_velocity_metric(
+  keyboard: Option<Res<ButtonInput<KeyCode>>>,
+  mut commands: Commands,
+  mut observer: ResMut<Observer>,
+  sim: Option<Res<GpuSim>>,
+  params: Res<GpuParams>,
+  state: Res<State<SimState>>,
+) {
+  if !keyboard.is_some_and(|k| k.just_pressed(KeyCode::KeyM)) {
+    return;
+  }
+  observer.params.velocity_tau = if observer.params.velocity_tau > 0.0 {
+    0.0
+  } else {
+    VELOCITY_TAU
+  };
+  if *state.get() == SimState::Paused
+    && let Some(sim) = sim
+  {
+    ask_for_analysis(&mut commands, &mut observer, &sim, params.step_count);
+  }
+}
+
 pub struct ObservePlugin;
 
 impl Plugin for ObservePlugin {
@@ -239,6 +267,7 @@ impl Plugin for ObservePlugin {
         Update,
         (
           forget_state.run_if(on_message::<RerollState>),
+          toggle_velocity_metric,
           request_frame
             .run_if(in_state(SimState::Running))
             .run_if(resource_exists::<GpuSim>),

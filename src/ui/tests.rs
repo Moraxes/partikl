@@ -520,8 +520,10 @@ fn hud_lists_view_modes() {
       colors: ColorMode::Class,
       graph: GraphMode::Bonds,
       panel: false,
+      velocity_metric: true,
     },
   );
+  assert!(text.contains("velocity metric on  M"), "{text}");
   assert!(text.contains("colors class  V"), "{text}");
   assert!(text.contains("graph all bonds  G"), "{text}");
   assert!(text.contains("panel off  L"), "{text}");

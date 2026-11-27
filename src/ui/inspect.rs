@@ -41,6 +41,8 @@ pub struct ViewState {
   pub colors: ColorMode,
   pub graph: GraphMode,
   pub panel: bool,
+  /// Metryka z prędkością w jądrach (klawisz M).
+  pub velocity_metric: bool,
 }
 
 impl Default for ViewState {
@@ -49,6 +51,7 @@ impl Default for ViewState {
       colors: ColorMode::default(),
       graph: GraphMode::default(),
       panel: true,
+      velocity_metric: false,
     }
   }
 }

@@ -108,7 +108,7 @@ pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
 /// Treść napisów: FPS (`None`, dopóki nie ma średniej), prędkość symulacji w procentach czasu
 /// rzeczywistego (tylko gdy zwalnia poniżej 97%), opcje z klawiszami, próg próbkowania `candidates`,
 /// podkroki `substeps` (tylko gdy K > 1), widok podglądu struktur `view` (tryb kolorów V, graf G,
-/// panel L) i klawisze losowania.
+/// panel L), metrykę z prędkością (M) i klawisze losowania.
 #[allow(clippy::too_many_arguments)]
 pub fn hud_text(
   fps: Option<f64>,
@@ -144,12 +144,13 @@ pub fn hud_text(
     })
     .collect();
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\ncolors {}  V\ngraph {}  G\npanel {}  L\nselect  Tab / right click\nelement  left click\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\ncolors {}  V\ngraph {}  G\npanel {}  L\nvelocity metric {}  M\nselect  Tab / right click\nelement  left click\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     view.colors.label(),
     view.graph.label(),
     on_off(view.panel),
+    on_off(view.velocity_metric),
   )
 }
 
@@ -164,6 +165,7 @@ pub fn update_text(
   colors: Res<ColorMode>,
   graph: Res<GraphMode>,
   panel: Res<inspect::PanelVisible>,
+  observer: Option<Res<crate::observe::Observer>>,
   query: Query<Entity, With<Hud>>,
   mut writer: TextUiWriter,
 ) {
@@ -184,6 +186,7 @@ pub fn update_text(
       colors: *colors,
       graph: *graph,
       panel: panel.0,
+      velocity_metric: observer.is_some_and(|o| o.params.velocity_tau > 0.0),
     },
   );
   let mut current = writer.text(entity, 0);
