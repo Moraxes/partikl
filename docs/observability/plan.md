@@ -110,6 +110,15 @@ praktycznie stały czas.
 promień i lista id członków. W hipergęstych jądrach pomaga siatka o boku `eps/√2`: wszystkie punkty
 jednej komórki są w zasięgu siebie nawzajem, więc gęstą komórkę łączy się hurtem (znany trik
 szybkich wersji DBSCAN).
+*Hierarchia gęstości (od 2026-11-27, domyślnie):* dyskretny HDBSCAN (`hierarchy.rs`). DBSCAN na 12
+promieniach od 40 co √2 przy `min_pts` 8; skupiska drobniejszych poziomów leżą w grubszych, więc
+tworzą drzewo. Węzeł musi być co najmniej 4× gęstszy od średniej w świecie (inaczej jednostajny gaz
+przy dużym promieniu robi skupiska), skupisko z jednego poziomu i skupisko z ponad połową cząstek
+nie są wybierane. Wybór najtrwalszych (suma liczności po poziomach życia), członkowie wybranego to
+cząstki obecne w nim przez co najmniej połowę jego poziomów. Każde jądro ma więc własną skalę:
+węzły siatki rodzą się przy eps ok. 28, dwa gęste środki we wspólnej otoczce się rozdzielają, kula
+zostaje z halo. Kontrast liczony względem średniej gęstości, więc nie zależy od rozmiaru ekranu.
+Progi kalibrowane przy świecie z aplikacji (1512×982, 100 tys.).
 
 ### 3.3 Wiązania między jądrami
 

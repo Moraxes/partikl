@@ -44,13 +44,19 @@ fn spec_path() -> PathBuf {
 
 fn cache_path(spec: &Path) -> PathBuf {
   let name = spec.file_stem().unwrap().to_str().unwrap();
-  root().join(".cache/probe").join(format!("{name}.bin"))
+  // Świat inny niż domyślny: osobny plik.
+  let world = std::env::var("PROBE_WORLD").map_or(String::new(), |w| format!("-{w}"));
+  root()
+    .join(".cache/probe")
+    .join(format!("{name}{world}.bin"))
 }
 
 /// Świat `PROBE_WORLD=SZERxWYS` (domyślnie ekran MacBooka 1512×982, jak w aplikacji na pełnym
 /// ekranie: świat = ekran w punktach logicznych).
 fn probe_world() -> Vec2 {
-  let s = std::env::var("PROBE_WORLD").unwrap_or_else(|_| "1512x982".into());
+  let Ok(s) = std::env::var("PROBE_WORLD") else {
+    return super::structures::APP_WORLD;
+  };
   let (w, h) = s.split_once('x').expect("PROBE_WORLD: SZERxWYS");
   Vec2::new(w.parse().unwrap(), h.parse().unwrap())
 }
@@ -575,4 +581,105 @@ fn probe_persistence() {
       },
     );
   }
+}
+
+/// Hierarchia gęstości wobec zwykłego DBSCAN-u: ile jąder bez zmian, podzielonych i nowych, na
+/// jakich poziomach wybrano jądra; obraz `PROBE_OUT/<krok>-levels.png` (odcień = poziom
+/// narodzin: czerwony największy promień, fiolet najmniejszy; szary gaz).
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, czyta .cache/probe/"]
+fn probe_hierarchy() {
+  use partikl_analysis::NONE;
+  use partikl_analysis::cores::find_cores;
+  use partikl_analysis::hierarchy::density_cores;
+  let out = PathBuf::from(std::env::var("PROBE_OUT").expect("PROBE_OUT: katalog wyniku"));
+  std::fs::create_dir_all(&out).unwrap();
+  let rec = Recording::read(&cache_path(&spec_path()));
+  let mut params = super::structures::analysis_params();
+  params.hierarchy = true;
+  for step in probe_steps(&rec, &params) {
+    let (snapshot, _) = rec.at(step, &params);
+    let base = find_cores(&snapshot, &params);
+    let started = std::time::Instant::now();
+    let (hier, tree) = density_cores(&snapshot, &params);
+    let elapsed = started.elapsed();
+    // Dla każdego jądra bazowego: na ile jąder hierarchii (≥ 8 wspólnych cząstek) się dzieli.
+    let mut split = 0;
+    let mut same = 0;
+    let mut biggest: Vec<(usize, usize)> = Vec::new();
+    for core in &base.cores {
+      let mut parts: Vec<u32> = core
+        .members
+        .iter()
+        .map(|&id| hier.labels[id as usize])
+        .filter(|&l| l != NONE)
+        .collect();
+      parts.sort_unstable();
+      let big = parts
+        .chunk_by(|a, b| a == b)
+        .filter(|r| r.len() >= 8)
+        .count();
+      if big >= 2 {
+        split += 1;
+        biggest.push((core.members.len(), big));
+      } else if big == 1 {
+        same += 1;
+      }
+    }
+    biggest.sort_unstable_by(|a, b| b.cmp(a));
+    let mut by_level = vec![0usize; tree.eps.len()];
+    for &k in &tree.core_cluster {
+      by_level[tree.clusters[k as usize].birth] += 1;
+    }
+    let in_base = base.labels.iter().filter(|&&l| l != NONE).count();
+    let in_hier = hier.labels.iter().filter(|&&l| l != NONE).count();
+    eprintln!(
+      "{step} ({elapsed:.0?}): jąder {} → {}, w jądrach {:.1}% → {:.1}%; bazowe: bez zmian {same}, \
+       podzielone {split} (największe {:?}); poziomy narodzin {:?} (eps {:?})",
+      base.cores.len(),
+      hier.cores.len(),
+      100.0 * in_base as f64 / snapshot.len() as f64,
+      100.0 * in_hier as f64 / snapshot.len() as f64,
+      &biggest[..biggest.len().min(6)],
+      by_level,
+      tree
+        .eps
+        .iter()
+        .map(|e| (e * 10.0).round() / 10.0)
+        .collect::<Vec<_>>()
+    );
+    let levels = tree.eps.len() as f32;
+    render_png(
+      &out.join(format!("{step}-levels.png")),
+      rec.world,
+      1.0,
+      &snapshot.pos,
+      |id| {
+        let l = hier.labels[id];
+        Some(if l == NONE {
+          [45, 45, 45]
+        } else {
+          let birth = tree.clusters[tree.core_cluster[l as usize] as usize].birth as f32;
+          let h = (0.8 * birth / (levels - 1.0)).clamp(0.0, 0.8);
+          label_color_hue(h)
+        })
+      },
+    );
+  }
+}
+
+/// Kolor o odcieniu `h` w [0, 1).
+fn label_color_hue(h: f32) -> [u8; 3] {
+  let h6 = h * 6.0;
+  let x = 1.0 - (h6 % 2.0 - 1.0).abs();
+  let (r, g, b) = match h6 as u32 {
+    0 => (1.0, x, 0.0),
+    1 => (x, 1.0, 0.0),
+    2 => (0.0, 1.0, x),
+    3 => (0.0, x, 1.0),
+    4 => (x, 0.0, 1.0),
+    _ => (1.0, 0.0, x),
+  };
+  let c = |v: f32| (55.0 + 200.0 * v) as u8;
+  [c(r), c(g), c(b)]
 }

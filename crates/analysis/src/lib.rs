@@ -13,6 +13,7 @@ pub mod diversity;
 pub mod flocks;
 pub mod graphs;
 pub mod grid;
+pub mod hierarchy;
 pub mod order;
 pub mod par;
 pub mod params;

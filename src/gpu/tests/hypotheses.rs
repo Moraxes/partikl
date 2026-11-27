@@ -13,7 +13,8 @@
 use std::fmt::Write as _;
 
 use super::force_split::attach_forces;
-use super::macro_stats::{Grid, MS_WORLD, artifacts_dir, env_list, env_setup, matrices};
+use super::macro_stats::{Grid, artifacts_dir, env_list, env_setup, matrices};
+use super::structures::APP_WORLD;
 use super::structures::{Variant, run_with_history};
 use super::*;
 use partikl_analysis::descriptors::describe_structures;
@@ -81,7 +82,7 @@ fn chain_hypotheses() {
       .collect();
     state.sort_by_key(|p| p.id);
     let torus = snapshot.torus();
-    let with_forces = variant.world == MS_WORLD;
+    let with_forces = variant.world == APP_WORLD;
     if with_forces {
       attach_forces(&spec, &state, &Grid::new(&state), &mut a);
     }

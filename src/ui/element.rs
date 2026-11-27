@@ -267,8 +267,22 @@ pub fn core_text(observation: &Observation, index: u32) -> String {
       stabilities.len()
     )
   };
+  // Poziom hierarchii gęstości: promienie, przy których skupisko istnieje jako osobne.
+  let level = analysis
+    .hierarchy
+    .as_ref()
+    .and_then(|tree| {
+      let cluster = tree
+        .clusters
+        .get(*tree.core_cluster.get(index as usize)? as usize)?;
+      Some(format!(
+        "\ndensity level eps {:.1}..{:.1}",
+        tree.eps[cluster.birth], tree.eps[cluster.death]
+      ))
+    })
+    .unwrap_or_default();
   format!(
-    "core #{index}\nparticles {}\nspecies {}\nradius {:.1}  |v| {speed:.1}\nneighbours {}\n{pattern}\nclass {}\nbond stability {stability}",
+    "core #{index}\nparticles {}\nspecies {}\nradius {:.1}  |v| {speed:.1}\nneighbours {}\n{pattern}\nclass {}\nbond stability {stability}{level}",
     core.members.len(),
     species.join("  "),
     core.radius,

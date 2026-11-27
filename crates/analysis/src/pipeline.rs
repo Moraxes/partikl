@@ -72,6 +72,8 @@ pub struct Analysis {
   pub has_history: bool,
   /// Trwałość przynależności po id cząstki (`persistence`); `None` bez historii.
   pub persistence: Option<Vec<f32>>,
+  /// Drzewo gęstości (`hierarchy`), gdy jądra pochodzą z hierarchii.
+  pub hierarchy: Option<crate::hierarchy::DensityTree>,
 }
 
 impl Analysis {
@@ -102,10 +104,18 @@ impl Analysis {
 ///    trywialne.
 pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analysis {
   let torus = snapshot.torus();
-  let cores = if params.velocity_tau > 0.0 {
-    find_cores(&window_mean_velocity(snapshot, history, params), params)
+  let smoothed;
+  let source = if params.velocity_tau > 0.0 {
+    smoothed = window_mean_velocity(snapshot, history, params);
+    &smoothed
   } else {
-    find_cores(snapshot, params)
+    snapshot
+  };
+  let (cores, hierarchy) = if params.hierarchy {
+    let (cores, tree) = crate::hierarchy::density_cores(source, params);
+    (cores, Some(tree))
+  } else {
+    (find_cores(source, params), None)
   };
   let persistence = crate::persistence::particle_persistence(snapshot, history, &cores, params);
   let n = cores.cores.len();
@@ -238,6 +248,7 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
     classes,
     has_history,
     persistence,
+    hierarchy,
   }
 }
 

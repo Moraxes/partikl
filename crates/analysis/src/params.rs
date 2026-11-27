@@ -7,6 +7,19 @@ pub struct Params {
   pub eps: f64,
   /// DBSCAN: ile cząstek w promieniu `eps` (razem z samą cząstką) czyni ją rdzeniową.
   pub min_pts: usize,
+  /// Hierarchia gęstości (`hierarchy`): jądra z DBSCAN-u na `hierarchy_levels` promieniach od
+  /// `hierarchy_eps_max` co czynnik `hierarchy_eps_ratio` (ten sam `min_pts`), wybrane najtrwalsze
+  /// skupiska o co najmniej `hierarchy_min_cluster` cząstkach. Wyłączona: jeden DBSCAN z `eps`.
+  pub hierarchy: bool,
+  pub hierarchy_eps_max: f64,
+  pub hierarchy_eps_ratio: f64,
+  pub hierarchy_levels: usize,
+  pub hierarchy_min_cluster: usize,
+  /// Węzeł hierarchii musi być co najmniej tyle razy gęstszy od średniej w świecie.
+  pub hierarchy_contrast: f64,
+  /// Cząstka należy do wybranego skupiska, gdy była w nim przez co najmniej taki udział poziomów
+  /// jego życia.
+  pub hierarchy_membership: f64,
   /// DBSCAN przy gęstym tle: cząstka rdzeniowa potrzebuje co najmniej tyle razy więcej sąsiadów
   /// niż średnio w promieniu `eps` przy jednostajnym rozkładzie (N/pole · π·eps²); próg to większa
   /// z tej liczby i `min_pts` (`effective_min_pts`). 0 wyłącza. W rzadkim świecie (100 tys. na
@@ -80,6 +93,13 @@ impl Default for Params {
       min_pts: 8,
       velocity_tau: 0.0,
       min_pts_background: 0.0,
+      hierarchy: true,
+      hierarchy_eps_max: 40.0,
+      hierarchy_eps_ratio: std::f64::consts::SQRT_2,
+      hierarchy_levels: 12,
+      hierarchy_min_cluster: 8,
+      hierarchy_contrast: 4.0,
+      hierarchy_membership: 0.5,
       edge_range: 45.0,
       dt: 0.01,
       window_stride: 25,

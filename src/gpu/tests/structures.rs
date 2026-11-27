@@ -10,7 +10,9 @@
 //!   `STRUCT_WORLD_Y` mnożniki boków świata (1), `STRUCT_NO_SAMPLING=1` bez próbkowania sąsiadów.
 //! - Wrażliwość na progi analizy: `STRUCT_ANALYSIS=eps=7.5,min_pts=12,…` (pola `Params`: eps,
 //!   min_pts, edge_range, window_stride, stability_max, instant_rigid_max, comoving_tolerance,
-//!   psi_min, orientation_deg, velocity_tau, min_pts_background, trivial_min_particles, trivial_persistence).
+//!   psi_min, orientation_deg, velocity_tau, min_pts_background, hierarchy (0/1), hierarchy_eps_max,
+//!   hierarchy_levels, hierarchy_min_cluster, hierarchy_membership,
+//!   hierarchy_contrast, trivial_min_particles, trivial_persistence).
 //!
 //! Zmienne jak w `macro_stats` (`MACRO_RUNS`, `MACRO_OPTIONS`, `MACRO_PARAMS`), `STRUCT_STEPS`
 //! (domyślnie 3000 w przeglądzie, 4000 w pomiarze).
@@ -18,12 +20,17 @@
 
 use std::fmt::Write as _;
 
-use super::macro_stats::{MS_N, MS_WORLD, artifacts_dir, env_setup, matrices, selected};
+use super::macro_stats::{MS_N, artifacts_dir, env_setup, matrices, selected};
 use super::*;
 use crate::observe;
 use partikl_analysis::descriptors::{describe_phases, describe_structures};
 use partikl_analysis::diversity::{morphotype_hill, persistent, propensity, vendi};
 use partikl_analysis::{Analysis, Frame, History, Params, Snapshot, analyze};
+
+/// Świat pomiarów struktur: ekran laptopa w punktach logicznych, jak w aplikacji (decyzja
+/// z 2026-11-27: progi analizy kalibrujemy przy gęstości z aplikacji, nie przy 3840×2160 z
+/// `macro_stats`).
+pub(super) const APP_WORLD: Vec2 = Vec2::new(1512.0, 982.0);
 
 /// Przebieg od kroku `now` do `last` z historią migawek w oknie przed `last`; zwraca stan końcowy
 /// (ostatni zwrócony stan to `last`) i historię.
@@ -62,11 +69,11 @@ fn inspect_structures() {
     }
     let (options, spec) = env_setup(spec);
     let mut rng = StdRng::seed_from_u64(1000 + k as u64);
-    let particles = initial_particles(MS_N, types, MS_WORLD, &mut rng);
-    let Some(mut harness) = Harness::new(options, spec, particles, MS_WORLD) else {
+    let particles = initial_particles(MS_N, types, APP_WORLD, &mut rng);
+    let Some(mut harness) = Harness::new(options, spec, particles, APP_WORLD) else {
       return;
     };
-    let (snapshot, history) = run_with_history(&mut harness, types, MS_WORLD, 0, last, &params);
+    let (snapshot, history) = run_with_history(&mut harness, types, APP_WORLD, 0, last, &params);
     let started = std::time::Instant::now();
     let a = analyze(&snapshot, &history, &params);
     let elapsed = started.elapsed();
@@ -126,7 +133,7 @@ impl Variant {
     let f = |name: &str| std::env::var(name).map_or(1.0, |s| s.parse::<f32>().unwrap());
     Variant {
       n: (MS_N as f32 * f("STRUCT_N_SCALE")).round() as usize,
-      world: MS_WORLD * Vec2::new(f("STRUCT_WORLD_X"), f("STRUCT_WORLD_Y")),
+      world: APP_WORLD * Vec2::new(f("STRUCT_WORLD_X"), f("STRUCT_WORLD_Y")),
       no_sampling: std::env::var("STRUCT_NO_SAMPLING").is_ok_and(|s| s == "1"),
     }
   }
@@ -167,6 +174,12 @@ pub(super) fn analysis_params() -> Params {
       "orientation_deg" => p.orientation_tolerance = x.to_radians(),
       "velocity_tau" => p.velocity_tau = x,
       "min_pts_background" => p.min_pts_background = x,
+      "hierarchy" => p.hierarchy = x != 0.0,
+      "hierarchy_eps_max" => p.hierarchy_eps_max = x,
+      "hierarchy_levels" => p.hierarchy_levels = x as usize,
+      "hierarchy_min_cluster" => p.hierarchy_min_cluster = x as usize,
+      "hierarchy_membership" => p.hierarchy_membership = x,
+      "hierarchy_contrast" => p.hierarchy_contrast = x,
       "trivial_min_particles" => p.trivial_min_particles = x as usize,
       "trivial_persistence" => p.trivial_persistence = x,
       other => panic!("STRUCT_ANALYSIS: nieznany próg `{other}`"),
