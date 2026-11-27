@@ -329,7 +329,10 @@ poniżej ok. 1 s (release, wielowątkowo).
 4. Boidy: domeny kierunku (ψ₁ prędkości), porządek polarny, nematyczny i wirowy dla składowych;
    stada (składowe wiązań ruchowych), wiry.
 5. Obiekty: składowe grafu wiązań po usunięciu wnętrz ziaren i wnętrz globalnych stad; klasa
-   każdego jądra.
+   każdego jądra. Struktury trywialne (decyzja z 2026-11-27, zadanie 096): pozostałe pojedyncze
+   jądra o co najmniej `trivial_min_particles` cząstkach, trwałe w oknie (większość członków razem
+   w co najmniej `trivial_persistence` migawek). Radialne kule z halo to często jedno jądro bez
+   żadnej krawędzi Gabriela, więc bez tego nie były strukturą.
 6. Sprawdziany globalne: g(r) jąder i cząstek (też g_AB), S(k) z rastra gęstości dla gatunków.
 
 Kryteria: e daje jedno ziarno, f dwa ziarna z orientacjami różnymi o 15°, h stado, i wir; na

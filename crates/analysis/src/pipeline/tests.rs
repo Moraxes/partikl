@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::flocks::MotionKind;
+use crate::snapshot::Frame;
 use crate::synth::{self, STEP, Scene};
 
 fn run(scene: &Scene) -> Analysis {
@@ -255,11 +256,15 @@ fn without_history_distant_cores_stay_apart() {
     .filter(|b| b.bonded())
     .map(|b| b.edge.dist)
     .collect();
+  // Każde jądro osobno: same struktury trywialne, żadnej z kilku jąder.
   assert!(
-    a.structures.is_empty(),
+    a.structures
+      .iter()
+      .all(|s| s.kind == StructureKind::Trivial && s.cores.len() == 1),
     "{sizes:?} {near:?} jąder {}",
     a.cores.cores.len()
   );
+  assert_eq!(a.structures.len(), a.cores.cores.len());
 }
 
 fn run_without_history(scene: &Scene) -> Analysis {
@@ -279,4 +284,47 @@ fn history_replaces_a_frame_of_the_same_step() {
     &scene.snapshot(STEP - 1, &params),
   ));
   assert_eq!(history.len(), 1);
+}
+
+/// Pojedyncze trwałe jądro bez sąsiadów to struktura trywialna; za małe albo młodsze niż okno nie.
+#[test]
+fn lone_persistent_core_is_trivial_structure() {
+  let mut scene = Scene::new([400.0, 400.0], 2, 3);
+  scene.fixed_droplet([0.0, 0.0], 0);
+  scene.gas(synth::GAS_DENSITY, 10.0);
+  let a = run(&scene);
+  assert_eq!(a.structures.len(), 1, "{:?}", a.structures);
+  let s = &a.structures[0];
+  assert_eq!(s.kind, StructureKind::Trivial);
+  assert_eq!(s.cores, vec![0]);
+  assert_eq!(a.classes[0], CoreClass::Object(0));
+  assert_eq!(a.particle_structure(a.cores.cores[0].members[0]), 0);
+
+  let params = Params {
+    trivial_min_particles: synth::DROPLET + 1,
+    ..Params::default()
+  };
+  let snapshot = scene.snapshot(STEP, &params);
+  let small = analyze(&snapshot, &scene.history(STEP, &params), &params);
+  assert!(small.structures.is_empty());
+
+  // Wcześniejsze migawki z pozycjami przesuniętymi po id (członkowie kropli byli wtedy w gazie,
+  // rozrzuceni): jądro powstało przed chwilą, więc nie jest trwałe.
+  let params = Params::default();
+  let mut history = History::new(params.window_frames);
+  let past = scene.history(STEP, &params);
+  let frames: Vec<&Frame> = past.frames().collect();
+  for f in &frames[..frames.len() - 1] {
+    let n = f.pos.len();
+    let mut shifted = (*f).clone();
+    for id in 0..n {
+      shifted.pos[id] = f.pos[(id + n / 2) % n];
+      shifted.vel[id] = f.vel[(id + n / 2) % n];
+    }
+    history.push(shifted);
+  }
+  history.push(frames[frames.len() - 1].clone());
+  let young = analyze(&scene.snapshot(STEP, &params), &history, &params);
+  assert!(young.has_history);
+  assert!(young.structures.is_empty(), "{:?}", young.structures);
 }

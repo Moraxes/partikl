@@ -212,6 +212,7 @@ pub(super) fn pick_on_right_click(
 pub fn kind_label(kind: StructureKind) -> String {
   match kind {
     StructureKind::Object => "object".to_string(),
+    StructureKind::Trivial => "trivial (single core)".to_string(),
     StructureKind::Grain(n) => format!("grain ({n}-fold)"),
     StructureKind::Percolating => "percolating phase".to_string(),
     StructureKind::GlobalFlock => "global flock".to_string(),
@@ -372,9 +373,10 @@ pub fn summary_text(observation: &Observation) -> String {
   let in_structures: u32 = analysis.structures.iter().map(|s| s.particles).sum();
   let share = 100.0 * f64::from(in_structures) / observation.snapshot.len().max(1) as f64;
   format!(
-    "structures {}\n  objects {}  grains {}\n  phases {}\ncores {}\nparticles in structures {share:.0}%\nbonds {}\nTab / right click: select",
+    "structures {}\n  objects {}  trivial {}\n  grains {}  phases {}\ncores {}\nparticles in structures {share:.0}%\nbonds {}\nTab / right click: select",
     analysis.structures.len(),
     count(|k| k == StructureKind::Object),
+    count(|k| k == StructureKind::Trivial),
     count(|k| matches!(k, StructureKind::Grain(_))),
     count(|k| matches!(k, StructureKind::Percolating | StructureKind::GlobalFlock)),
     analysis.cores.cores.len(),

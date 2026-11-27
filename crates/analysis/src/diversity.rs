@@ -3,7 +3,7 @@
 
 use rand::prelude::*;
 
-use crate::pipeline::{Analysis, StructureKind};
+use crate::pipeline::Analysis;
 use crate::tracking::match_members;
 use crate::types::{CoreClass, Edge};
 
@@ -299,7 +299,7 @@ pub fn propensity(
     sum += size;
     sum2 += size * size;
     s_max = s_max.max(size);
-    if s.kind == StructureKind::Object {
+    if !s.kind.is_phase() {
       objects += 1;
       in_objects += size;
       let mut seen = std::collections::BTreeSet::new();

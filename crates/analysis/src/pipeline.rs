@@ -12,11 +12,14 @@ use crate::torus::Torus;
 use crate::types::{Bond, CoreClass, CoreSet, Edge, Graphs, NONE};
 use crate::union_find::{Component, UnionFind, Winding};
 
-/// Rodzaj struktury: obiekt (ma brzeg) albo faza.
+/// Rodzaj struktury: obiekt (ma brzeg), struktura trywialna (jedno jądro) albo faza.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StructureKind {
   /// Składowa grafu wiązań z brzegiem: łańcuch, pierścień, lokalne stado, wir.
   Object,
+  /// Jedno jądro bez wiązań z innymi, dość duże i trwałe (kula z halo, kometa, wir w jednym
+  /// skupisku).
+  Trivial,
   /// Ziarno siatki o symetrii `n`.
   Grain(u32),
   /// Składowa obiegająca torus (łańcuch, pas).
@@ -27,7 +30,10 @@ pub enum StructureKind {
 
 impl StructureKind {
   pub fn is_phase(self) -> bool {
-    self != StructureKind::Object
+    matches!(
+      self,
+      StructureKind::Grain(_) | StructureKind::Percolating | StructureKind::GlobalFlock
+    )
   }
 }
 
@@ -88,7 +94,10 @@ impl Analysis {
 /// 2. z pozostałych jąder stada (składowe wiązań ruchowych): globalne, gdy obiegają torus albo mają
 ///    co najmniej `params.global_flock_fraction` wszystkich cząstek;
 /// 3. z reszty składowe wszystkich wiązań (co najmniej dwa jądra): obiegające torus to fazy
-///    (`Percolating`), pozostałe to obiekty.
+///    (`Percolating`), pozostałe to obiekty;
+/// 4. pozostałe pojedyncze jądra (nie granice) o co najmniej `params.trivial_min_particles`
+///    cząstkach i (z historią) trwałości co najmniej `params.trivial_persistence` to struktury
+///    trywialne.
 pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analysis {
   let torus = snapshot.torus();
   let cores = find_cores(snapshot, params);
@@ -99,8 +108,11 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
     .edge_range
     .min(0.499 * torus.size[0].min(torus.size[1]));
   let graphs = build_graphs(&centers, torus, max_len);
-  let (bonds, has_history) =
-    bonds::evaluate(snapshot, history, &cores.cores, &graphs.gabriel, params);
+  let bonds::Evaluation {
+    bonds,
+    has_history,
+    persistence,
+  } = bonds::evaluate_all(snapshot, history, &cores.cores, &graphs.gabriel, params);
   let orders = order::core_orders(&cores.cores, &graphs.gabriel, torus, params);
   let grains = order::find_grains(&graphs.gabriel, &orders, torus, params);
 
@@ -159,7 +171,26 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
     } else {
       StructureKind::Percolating
     };
+    for &c in &part.members {
+      free[c as usize] = false;
+    }
     found.push((kind, part));
+  }
+
+  for (c, core) in cores.cores.iter().enumerate() {
+    let persistent = persistence
+      .as_ref()
+      .is_none_or(|p| p[c] >= params.trivial_persistence);
+    if free[c] && core.members.len() >= params.trivial_min_particles && persistent {
+      found.push((
+        StructureKind::Trivial,
+        Component {
+          members: vec![c as u32],
+          winding: Winding::default(),
+          offsets: vec![[0, 0]],
+        },
+      ));
+    }
   }
 
   let index = snapshot.index_by_id();
@@ -180,7 +211,7 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
   for (s, structure) in structures.iter().enumerate() {
     let s = s as u32;
     let class = match structure.kind {
-      StructureKind::Object => CoreClass::Object(s),
+      StructureKind::Object | StructureKind::Trivial => CoreClass::Object(s),
       StructureKind::Grain(_) => CoreClass::Grain(s),
       StructureKind::Percolating | StructureKind::GlobalFlock => CoreClass::Phase(s),
     };

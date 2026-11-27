@@ -115,9 +115,22 @@ fn window_bond(
   bond
 }
 
+/// Wynik oceny wiązań.
+#[derive(Clone, Debug, Default)]
+pub struct Evaluation {
+  /// Po jednym na krawędź, w kolejności krawędzi.
+  pub bonds: Vec<Bond>,
+  /// Czy użyto historii (inaczej wiązania „bez historii”).
+  pub has_history: bool,
+  /// Po jednym na jądro (tylko z historią): udział migawek okna, w których większość obecnych
+  /// członków jądra była razem (trwałość jądra jako zbioru cząstek).
+  pub persistence: Option<Vec<f64>>,
+}
+
 /// Wiązania krawędzi `edges` (w tej samej kolejności) i czy użyto historii. Liczą się migawki
-/// historii z okna `(window_frames − 1)·window_stride` kroków przed `snapshot` (włącznie); sama migawka jest dokładana, jeśli historia jej nie ma.
-/// Mniej niż `params.min_window_frames` migawek: wiązania „bez historii”.
+/// historii z okna `(window_frames − 1)·window_stride` kroków przed `snapshot` (włącznie); sama
+/// migawka jest dokładana, jeśli historia jej nie ma. Mniej niż `params.min_window_frames` migawek:
+/// wiązania „bez historii”.
 pub fn evaluate(
   snapshot: &Snapshot,
   history: &History,
@@ -125,6 +138,18 @@ pub fn evaluate(
   edges: &[Edge],
   params: &Params,
 ) -> (Vec<Bond>, bool) {
+  let e = evaluate_all(snapshot, history, cores, edges, params);
+  (e.bonds, e.has_history)
+}
+
+/// Jak `evaluate`, razem z trwałością jąder.
+pub fn evaluate_all(
+  snapshot: &Snapshot,
+  history: &History,
+  cores: &[Core],
+  edges: &[Edge],
+  params: &Params,
+) -> Evaluation {
   let torus = snapshot.torus();
   let span = (params.window_frames.max(1) as u64 - 1) * params.window_stride;
   let mut frames: Vec<&Frame> = history
@@ -143,7 +168,11 @@ pub fn evaluate(
       .iter()
       .map(|&e| instant_bond(e, &cores[e.a as usize], &cores[e.b as usize], params))
       .collect();
-    return (bonds, false);
+    return Evaluation {
+      bonds,
+      has_history: false,
+      persistence: None,
+    };
   }
   let states: Vec<Vec<Option<CoreState>>> = par_map(cores.len(), |c| {
     frames
@@ -163,7 +192,15 @@ pub fn evaluate(
       )
     })
     .collect();
-  (bonds, true)
+  let persistence = states
+    .iter()
+    .map(|s| s.iter().filter(|x| x.is_some()).count() as f64 / frames.len() as f64)
+    .collect();
+  Evaluation {
+    bonds,
+    has_history: true,
+    persistence: Some(persistence),
+  }
 }
 
 #[cfg(test)]

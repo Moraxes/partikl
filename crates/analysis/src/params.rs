@@ -40,6 +40,10 @@ pub struct Params {
   /// Klasy ruchu: porządek wirowy i polarny (nematyczny) od tej wartości.
   pub vortex_min: f64,
   pub polar_min: f64,
+  /// Struktura trywialna (jedno jądro bez wiązań): najmniej cząstek i najmniejsza trwałość (udział
+  /// migawek okna, w których większość członków była razem; bez historii nie sprawdzana).
+  pub trivial_min_particles: usize,
+  pub trivial_persistence: f64,
   /// Śledzenie: najmniejszy indeks Jaccarda uznawany za tę samą grupę.
   pub jaccard_min: f64,
 }
@@ -68,6 +72,8 @@ impl Default for Params {
       vortex_min: 0.7,
       polar_min: 0.8,
       jaccard_min: 0.5,
+      trivial_min_particles: 20,
+      trivial_persistence: 0.8,
     }
   }
 }
