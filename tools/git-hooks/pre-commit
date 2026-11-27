@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 before=$(git diff | git hash-object --stdin)
-cargo fmt
-cargo clippy --release --all-targets --quiet --fix --allow-dirty --allow-staged 2>/dev/null || true
+cargo fmt --all
+cargo clippy --release --workspace --all-targets --quiet --fix --allow-dirty --allow-staged 2>/dev/null || true
 after=$(git diff | git hash-object --stdin)
 
 if [ "$before" != "$after" ]; then
@@ -17,7 +17,7 @@ if [ "$before" != "$after" ]; then
   exit 1
 fi
 
-if ! cargo clippy --release --all-targets --quiet -- -D warnings; then
+if ! cargo clippy --release --workspace --all-targets --quiet -- -D warnings; then
   echo "pre-commit: clippy zgłasza ostrzeżenia, których nie da się poprawić automatycznie." >&2
   exit 1
 fi

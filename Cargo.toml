@@ -3,6 +3,9 @@ name = "partikl"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = [ "crates/analysis" ]
+
 [features]
 # Przeładowanie shaderów GPU (wkompilowanych w binarkę) po zapisie pliku źródłowego.
 # Działa, gdy program startuje z katalogu repozytorium: `cargo dev`.
@@ -11,6 +14,8 @@ dev = [ "bevy/embedded_watcher" ]
 brp = [ "dep:bevy_brp_extras" ]
 
 [dependencies]
+# Analiza stanu symulacji (jądra, grafy, struktury) bez Bevy.
+partikl-analysis = { path = "crates/analysis" }
 ron = "0.12.3"
 clap = { version = "4.6.8", features = [ "derive" ] }
 bevy = { version = "0.20", default-features = false, features = [

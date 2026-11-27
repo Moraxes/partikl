@@ -2,6 +2,7 @@ pub mod args;
 pub mod config;
 pub mod gpu;
 pub mod loading;
+pub mod observe;
 pub mod options;
 pub mod screen;
 pub mod spec;

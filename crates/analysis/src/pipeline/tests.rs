@@ -1,0 +1,194 @@
+//! Testy akceptacyjne etapów 1 i 2 na danych syntetycznych a–i (plan, etap 0).
+
+use super::*;
+use crate::flocks::MotionKind;
+use crate::synth::{self, STEP, Scene};
+
+fn run(scene: &Scene) -> Analysis {
+  let params = Params::default();
+  let snapshot = scene.snapshot(STEP, &params);
+  analyze(&snapshot, &scene.history(STEP, &params), &params)
+}
+
+/// Stopnie wierzchołków grafu RNG.
+fn rng_degrees(a: &Analysis) -> Vec<u32> {
+  let mut degree = vec![0; a.cores.cores.len()];
+  for e in &a.graphs.rng {
+    degree[e.a as usize] += 1;
+    degree[e.b as usize] += 1;
+  }
+  degree.sort_unstable();
+  degree
+}
+
+fn of_kind(a: &Analysis, f: impl Fn(StructureKind) -> bool) -> Vec<&Structure> {
+  a.structures.iter().filter(|s| f(s.kind)).collect()
+}
+
+/// Jądra odpowiadają kroplom sceny (po członkach).
+fn assert_cores_match(a: &Analysis, scene: &Scene) {
+  assert_eq!(a.cores.cores.len(), scene.truth.len(), "liczba jąder");
+  let truth = scene.truth_labels();
+  for core in &a.cores.cores {
+    let of = truth[core.members[0] as usize];
+    assert!(of.is_some(), "jądro z gazu");
+    let from_truth = core
+      .members
+      .iter()
+      .filter(|&&id| truth[id as usize] == of)
+      .count();
+    assert!(
+      from_truth >= crate::synth::DROPLET - 1 && core.members.len() <= crate::synth::DROPLET + 2,
+      "jądro {from_truth}/{}",
+      core.members.len()
+    );
+  }
+}
+
+/// Jeden obiekt z wszystkimi jądrami sceny.
+fn single_object<'a>(a: &'a Analysis, scene: &Scene) -> &'a Structure {
+  let objects = of_kind(a, |k| k == StructureKind::Object);
+  assert_eq!(objects.len(), 1, "{:?}", a.structures);
+  assert_eq!(objects[0].cores.len(), scene.truth.len());
+  assert!(objects[0].winding.is_trivial());
+  objects[0]
+}
+
+fn assert_path(a: &Analysis, n: usize) {
+  assert_eq!(a.graphs.rng.len(), n - 1);
+  let degrees = rng_degrees(a);
+  assert_eq!(degrees[..2], [1, 1]);
+  assert!(degrees[2..].iter().all(|&d| d == 2), "{degrees:?}");
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn a_gas_has_no_structures() {
+  let scene = synth::gas();
+  let a = run(&scene);
+  assert!(a.cores.cores.len() <= 2, "{}", a.cores.cores.len());
+  assert!(a.structures.is_empty(), "{:?}", a.structures);
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn b_chain_is_a_path() {
+  let scene = synth::chain();
+  let a = run(&scene);
+  assert_cores_match(&a, &scene);
+  assert_path(&a, 12);
+  single_object(&a, &scene);
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn c_bent_chain_is_a_path() {
+  let scene = synth::bent_chain();
+  let a = run(&scene);
+  assert_cores_match(&a, &scene);
+  assert_path(&a, 14);
+  single_object(&a, &scene);
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn d_winding_chain_is_a_phase() {
+  let scene = synth::winding_chain();
+  let a = run(&scene);
+  assert_cores_match(&a, &scene);
+  assert!(rng_degrees(&a).iter().all(|&d| d == 2));
+  assert!(of_kind(&a, |k| k == StructureKind::Object).is_empty());
+  let phases = of_kind(&a, |k| k == StructureKind::Percolating);
+  assert_eq!(phases.len(), 1, "{:?}", a.structures);
+  assert_eq!(phases[0].winding.basis(), [[1, 0]]);
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn e_lattice_is_one_grain() {
+  let scene = synth::triangular_lattice();
+  let a = run(&scene);
+  assert_cores_match(&a, &scene);
+  assert_eq!(a.grains.grains.len(), 1);
+  let grain = &a.grains.grains[0];
+  assert_eq!(grain.n, 6);
+  assert!(grain.cores.len() * 10 >= scene.truth.len() * 9);
+  assert_eq!(grain.winding.rank(), 2);
+  assert!((grain.spacing - synth::SPACING).abs() < 2.0);
+  assert!(of_kind(&a, |k| k == StructureKind::Object).is_empty());
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn f_two_grains_differ_by_15_degrees() {
+  let scene = synth::two_grains();
+  let a = run(&scene);
+  assert_eq!(a.grains.grains.len(), 2, "{:?}", a.grains.grains);
+  let [x, y] = [&a.grains.grains[0], &a.grains.grains[1]];
+  let period = std::f64::consts::TAU / 6.0;
+  let d = (x.orientation - y.orientation).rem_euclid(period);
+  let d = d.min(period - d);
+  assert!(
+    (d - synth::GRAIN_ANGLE).abs() < 3f64.to_radians(),
+    "{} stopni",
+    d.to_degrees()
+  );
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn g_ring_is_a_cycle() {
+  let scene = synth::ring();
+  let a = run(&scene);
+  assert_cores_match(&a, &scene);
+  assert_eq!(a.graphs.rng.len(), synth::RING_CORES as usize);
+  assert!(rng_degrees(&a).iter().all(|&d| d == 2));
+  single_object(&a, &scene);
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn h_flock_moves_together() {
+  let scene = synth::flock();
+  let a = run(&scene);
+  assert_cores_match(&a, &scene);
+  let object = single_object(&a, &scene);
+  assert_eq!(object.motion_kind, MotionKind::Polar);
+  assert!(object.motion.polar > 0.9);
+  assert!(a.bonds.iter().any(|b| b.moving));
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn i_vortex_circulates() {
+  let scene = synth::vortex();
+  let a = run(&scene);
+  assert_cores_match(&a, &scene);
+  let object = single_object(&a, &scene);
+  assert_eq!(object.motion_kind, MotionKind::Vortex);
+  assert!(object.motion.vortex > 0.8);
+}
+
+#[test]
+#[ignore = "etap 2"]
+fn translation_does_not_change_the_result() {
+  let params = Params::default();
+  for scene in [synth::chain(), synth::winding_chain(), synth::two_grains()] {
+    let snapshot = scene.snapshot(STEP, &params);
+    let a = analyze(&snapshot, &History::new(0), &params);
+    for shift in [[137.3, -211.9], [-399.0, 250.5]] {
+      let b = analyze(&snapshot.translated(shift), &History::new(0), &params);
+      assert_eq!(a.cores.labels, b.cores.labels, "{shift:?}");
+      let pairs =
+        |x: &Analysis| -> Vec<(u32, u32)> { x.graphs.rng.iter().map(|e| (e.a, e.b)).collect() };
+      assert_eq!(pairs(&a), pairs(&b), "{shift:?}");
+      let shape = |x: &Analysis| -> Vec<(StructureKind, Vec<u32>, Winding)> {
+        x.structures
+          .iter()
+          .map(|s| (s.kind, s.cores.clone(), s.winding.clone()))
+          .collect()
+      };
+      assert_eq!(shape(&a), shape(&b), "{shift:?}");
+    }
+  }
+}

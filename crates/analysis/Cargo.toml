@@ -1,0 +1,10 @@
+[package]
+name = "partikl-analysis"
+version = "0.1.0"
+edition = "2024"
+
+# Analiza stanu symulacji bez Bevy i bez reguł: z pozycji, prędkości, gatunków i id.
+[dependencies]
+delaunator = "1.1.0"
+rustfft = "6.4.1"
+rand = "0.10.4"
