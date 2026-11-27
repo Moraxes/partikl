@@ -5,7 +5,7 @@ use bevy_brp_extras::BrpExtrasPlugin;
 use clap::Parser;
 
 use partikl::options::SimOptions;
-use partikl::{args, gpu, loading, ui};
+use partikl::{args, gpu, loading, observe, ui};
 
 fn main() {
   let program_args = args::ProgramArgs::parse();
@@ -41,7 +41,7 @@ fn main() {
       }),
       ..Default::default()
     }))
-    .add_plugins((gpu::GpuPlugin, ui::UiPlugin));
+    .add_plugins((gpu::GpuPlugin, observe::ObservePlugin, ui::UiPlugin));
   #[cfg(feature = "brp")]
   app.add_plugins(BrpExtrasPlugin::default());
   app.run();

@@ -28,7 +28,7 @@ pub use reset::{RerollColors, RerollMatrix, RerollState};
 use step_budget::StepBudgetPlugin;
 pub use step_budget::{SIM_SPEED, StepBudget, count_step};
 pub mod headless;
-mod material;
+pub mod material;
 mod rules;
 mod state_file;
 pub use rules::{RuleFlags, RuleSource};

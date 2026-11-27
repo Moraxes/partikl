@@ -23,6 +23,9 @@ pub use super::state_file::{StateMeta, load_state, save_state};
 use super::*;
 use crate::options::{RuleSchema, SimOptions};
 
+/// Dodatkowa konfiguracja aplikacji przed `finish` (`Harness::with_setup`).
+type Setup = Box<dyn FnOnce(&mut App)>;
+
 /// Jedna aplikacja GPU naraz w procesie (wspólne pule wątków i dziennik).
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -89,6 +92,28 @@ impl Harness {
       particles,
       world,
       offscreen,
+      None,
+    )
+  }
+
+  /// Jak `with_render`, z dodatkowymi pluginami albo zasobami (`setup` przed `finish`), np. podglądem
+  /// struktur.
+  pub fn with_setup(
+    options: SimOptions,
+    spec: ParticleSpec,
+    particles: Vec<GpuParticle>,
+    world: Vec2,
+    offscreen: Option<Offscreen>,
+    setup: impl FnOnce(&mut App) + 'static,
+  ) -> Option<Harness> {
+    Self::create(
+      RuleSource::Builtin,
+      options,
+      spec,
+      particles,
+      world,
+      offscreen,
+      Some(Box::new(setup)),
     )
   }
 
@@ -101,7 +126,7 @@ impl Harness {
     particles: Vec<GpuParticle>,
     world: Vec2,
   ) -> Option<Harness> {
-    Self::create(rules, options, spec, particles, world, None)
+    Self::create(rules, options, spec, particles, world, None, None)
   }
 
   fn create(
@@ -111,6 +136,7 @@ impl Harness {
     particles: Vec<GpuParticle>,
     world: Vec2,
     offscreen: Option<Offscreen>,
+    setup: Option<Setup>,
   ) -> Option<Harness> {
     let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -174,6 +200,9 @@ impl Harness {
           request_image.run_if(resource_exists::<OffscreenTarget>),
         ),
       );
+      if let Some(setup) = setup {
+        setup(&mut app);
+      }
       app.finish();
       app.cleanup();
       Harness {
