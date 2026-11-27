@@ -1,12 +1,16 @@
 //! Analiza jednej migawki: jądra → grafy → wiązania → porządek i ziarna → struktury i klasy jąder
 //! (plan, etapy 1 i 2).
 
-use crate::flocks::{Motion, MotionKind};
-use crate::order::{CoreOrder, GrainSet};
+use crate::bonds;
+use crate::cores::find_cores;
+use crate::flocks::{self, Motion, MotionKind};
+use crate::graphs::build_graphs;
+use crate::order::{self, CoreOrder, GrainSet};
 use crate::params::Params;
 use crate::snapshot::{History, Snapshot};
-use crate::types::{Bond, CoreClass, CoreSet, Graphs, NONE};
-use crate::union_find::Winding;
+use crate::torus::Torus;
+use crate::types::{Bond, CoreClass, CoreSet, Edge, Graphs, NONE};
+use crate::union_find::{Component, UnionFind, Winding};
 
 /// Rodzaj struktury: obiekt (ma brzeg) albo faza.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,9 +82,174 @@ impl Analysis {
 
 /// Analiza migawki. `history` to wcześniejsze migawki (mogą zawierać bieżącą); bez nich wiązania są
 /// liczone z geometrii i chwilowej prędkości.
+///
+/// Kolejność wydzielania struktur:
+/// 1. ziarna siatki (`order::find_grains`); jądra spoza ziaren sąsiadujące z nimi to granice;
+/// 2. z pozostałych jąder stada (składowe wiązań ruchowych): globalne, gdy obiegają torus albo mają
+///    co najmniej `params.global_flock_fraction` wszystkich cząstek;
+/// 3. z reszty składowe wszystkich wiązań (co najmniej dwa jądra): obiegające torus to fazy
+///    (`Percolating`), pozostałe to obiekty.
 pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analysis {
-  let _ = (snapshot, history, params);
-  todo!("etap 1 i 2")
+  let torus = snapshot.torus();
+  let cores = find_cores(snapshot, params);
+  let n = cores.cores.len();
+  let centers: Vec<[f64; 2]> = cores.cores.iter().map(|c| c.center).collect();
+  let graphs = build_graphs(&centers, torus, params.edge_range);
+  let (bonds, has_history) =
+    bonds::evaluate(snapshot, history, &cores.cores, &graphs.gabriel, params);
+  let orders = order::core_orders(&cores.cores, &graphs.gabriel, torus, params);
+  let grains = order::find_grains(&graphs.gabriel, &orders, torus, params);
+
+  // Jądra jeszcze nieprzydzielone do żadnej struktury.
+  let mut free = vec![true; n];
+  let mut found: Vec<(StructureKind, Component)> = Vec::new();
+  for grain in &grains.grains {
+    let mask = mask_of(n, &grain.cores);
+    // Ziarno jest spójne krawędziami między jego jądrami (podzbiór grafu Gabriela).
+    let mut parts = subset_components(n, &mask, graphs.gabriel.iter());
+    parts.sort_by_key(|c| std::cmp::Reverse(c.members.len()));
+    if let Some(mut part) = parts.into_iter().next() {
+      // Gdyby ziarno rozpadło się na kawałki w samym grafie (nie powinno), bierzemy największy;
+      // nawinięcie ziarna z `find_grains` jest pewniejsze niż z innego zbioru krawędzi.
+      part.winding = grain.winding.clone();
+      found.push((StructureKind::Grain(grain.n), part));
+    }
+    for &c in &grain.cores {
+      free[c as usize] = false;
+    }
+  }
+  let boundary = order::boundary_cores(&graphs.gabriel, &grains);
+  for &c in &boundary {
+    free[c as usize] = false;
+  }
+
+  let moving: Vec<Bond> = bonds.iter().copied().filter(|b| b.moving).collect();
+  let flock_edges = moving.iter().map(|b| &b.edge);
+  for flock in subset_components(n, &free, flock_edges) {
+    let particles: usize = flock
+      .members
+      .iter()
+      .map(|&c| cores.cores[c as usize].members.len())
+      .sum();
+    let global = !flock.winding.is_trivial()
+      || particles as f64 >= params.global_flock_fraction * snapshot.len() as f64;
+    if global && flock.members.len() >= 2 {
+      for &c in &flock.members {
+        free[c as usize] = false;
+      }
+      found.push((StructureKind::GlobalFlock, flock));
+    }
+  }
+
+  let bonded = bonds.iter().filter(|b| b.bonded()).map(|b| &b.edge);
+  for part in subset_components(n, &free, bonded) {
+    let kind = if part.winding.is_trivial() {
+      StructureKind::Object
+    } else {
+      StructureKind::Percolating
+    };
+    found.push((kind, part));
+  }
+
+  let mut structures: Vec<Structure> = found
+    .into_iter()
+    .map(|(kind, part)| structure(snapshot, &cores, torus, params, kind, part))
+    .collect();
+  structures.sort_by(|x, y| {
+    y.particles
+      .cmp(&x.particles)
+      .then(x.cores.first().cmp(&y.cores.first()))
+  });
+
+  let mut classes = vec![CoreClass::Isolated; n];
+  for &c in &boundary {
+    classes[c as usize] = CoreClass::Boundary;
+  }
+  for (s, structure) in structures.iter().enumerate() {
+    let s = s as u32;
+    let class = match structure.kind {
+      StructureKind::Object => CoreClass::Object(s),
+      StructureKind::Grain(_) => CoreClass::Grain(s),
+      StructureKind::Percolating | StructureKind::GlobalFlock => CoreClass::Phase(s),
+    };
+    for &c in &structure.cores {
+      classes[c as usize] = class;
+    }
+  }
+
+  Analysis {
+    step: snapshot.step,
+    cores,
+    graphs,
+    bonds,
+    orders,
+    grains,
+    structures,
+    classes,
+    has_history,
+  }
+}
+
+fn mask_of(n: usize, members: &[u32]) -> Vec<bool> {
+  let mut mask = vec![false; n];
+  for &c in members {
+    mask[c as usize] = true;
+  }
+  mask
+}
+
+/// Składowe (co najmniej dwa jądra) grafu na jądrach z `mask` po krawędziach o obu końcach w `mask`.
+fn subset_components<'a>(
+  n: usize,
+  mask: &[bool],
+  edges: impl Iterator<Item = &'a Edge>,
+) -> Vec<Component> {
+  let mut uf = UnionFind::new(n);
+  for e in edges {
+    if mask[e.a as usize] && mask[e.b as usize] {
+      uf.union(e.a as usize, e.b as usize, e.image);
+    }
+  }
+  uf.components()
+    .into_iter()
+    .filter(|c| c.members.len() >= 2 && mask[c.members[0] as usize])
+    .collect()
+}
+
+/// Struktura ze składowej: ruch cząstek w rozwiniętej płaszczyźnie (środek jądra przesunięty o jego
+/// obraz, cząstka najkrótszym przesunięciem od środka swojego jądra).
+fn structure(
+  snapshot: &Snapshot,
+  cores: &CoreSet,
+  torus: Torus,
+  params: &Params,
+  kind: StructureKind,
+  part: Component,
+) -> Structure {
+  let index = snapshot.index_by_id();
+  let (mut pos, mut vel) = (Vec::new(), Vec::new());
+  for (&c, offset) in part.members.iter().zip(&part.offsets) {
+    let core = &cores.cores[c as usize];
+    let center: [f64; 2] =
+      std::array::from_fn(|k| core.center[k] + f64::from(offset[k]) * torus.size[k]);
+    for &id in &core.members {
+      let i = index[id as usize] as usize;
+      let d = torus.delta(core.center, snapshot.pos_f64(i));
+      pos.push([center[0] + d[0], center[1] + d[1]]);
+      vel.push(snapshot.vel_f64(i));
+    }
+  }
+  let weight = vec![1.0; pos.len()];
+  let motion = flocks::motion(&pos, &vel, &weight);
+  Structure {
+    kind,
+    particles: pos.len() as u32,
+    motion_kind: flocks::classify(&motion, params),
+    motion,
+    cores: part.members,
+    winding: part.winding,
+    offsets: part.offsets,
+  }
 }
 
 #[cfg(test)]

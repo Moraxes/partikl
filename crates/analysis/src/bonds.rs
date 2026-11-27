@@ -1,9 +1,11 @@
 //! Wiązania jąder (plan, 3.3): stała odległość w oknie historii (jak kryterium Lindemanna) i wspólny
 //! ruch (boidy). Oceniane są krawędzie grafu Gabriela.
 //!
-//! Przeszłe położenie jądra to środek jego obecnych członków w danej migawce historii. Migawka się
-//! liczy dla jądra tylko wtedy, gdy członkowie byli wtedy razem (RMS od środka najwyżej
-//! `2·max(promień, eps)`): jądro młodsze niż okno nie udaje trwałego.
+//! Przeszłe położenie jądra to środek jego obecnych członków w danej migawce historii, odporny na
+//! pojedynczych przybyszów (cząstki gazu, które dopiero co wpadły do jądra): mediana przesunięć na
+//! każdej osi, potem średnia członków bliższych niż `2·max(promień, eps)`. Migawka się liczy dla
+//! jądra tylko wtedy, gdy blisko była większość członków: jądro młodsze niż okno nie udaje
+//! trwałego.
 
 use crate::par::par_map;
 use crate::params::Params;
@@ -18,26 +20,40 @@ struct CoreState {
   vel: [f64; 2],
 }
 
-/// Stan jądra w migawce historii; `None`, gdy członkowie nie byli razem.
+/// Stan jądra w migawce historii; `None`, gdy większość członków nie była razem.
 fn state_in_frame(core: &Core, frame: &Frame, torus: Torus, params: &Params) -> Option<CoreState> {
-  let points: Vec<[f64; 2]> = core
+  let first = frame.pos[*core.members.first()? as usize].map(f64::from);
+  // Przesunięcia od pierwszego członka: zwarta większość ma je spójne, nawet gdy pierwszy jest
+  // przybyszem.
+  let deltas: Vec<[f64; 2]> = core
     .members
     .iter()
-    .map(|&id| frame.pos[id as usize].map(f64::from))
+    .map(|&id| torus.delta(first, frame.pos[id as usize].map(f64::from)))
     .collect();
-  let center = torus.circular_center(&points)?;
-  let n = points.len() as f64;
-  let spread = (points.iter().map(|&p| torus.dist2(center, p)).sum::<f64>() / n).sqrt();
-  if spread > 2.0 * core.radius.max(params.eps) {
+  let median: [f64; 2] = std::array::from_fn(|k| {
+    let mut axis: Vec<f64> = deltas.iter().map(|d| d[k]).collect();
+    let mid = axis.len() / 2;
+    *axis.select_nth_unstable_by(mid, f64::total_cmp).1
+  });
+  let reach = 2.0 * core.radius.max(params.eps);
+  let (mut sum, mut vel, mut kept) = ([0.0; 2], [0.0; 2], 0usize);
+  for (&id, d) in core.members.iter().zip(&deltas) {
+    if (d[0] - median[0]).hypot(d[1] - median[1]) <= reach {
+      let v = frame.vel[id as usize];
+      for k in 0..2 {
+        sum[k] += d[k];
+        vel[k] += f64::from(v[k]);
+      }
+      kept += 1;
+    }
+  }
+  if 2 * kept <= core.members.len() {
     return None;
   }
-  let sum = core.members.iter().fold([0.0, 0.0], |acc, &id| {
-    let v = frame.vel[id as usize];
-    [acc[0] + f64::from(v[0]), acc[1] + f64::from(v[1])]
-  });
+  let n = kept as f64;
   Some(CoreState {
-    center,
-    vel: [sum[0] / n, sum[1] / n],
+    center: torus.wrap([first[0] + sum[0] / n, first[1] + sum[1] / n]),
+    vel: [vel[0] / n, vel[1] / n],
   })
 }
 

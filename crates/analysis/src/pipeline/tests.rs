@@ -62,7 +62,6 @@ fn assert_path(a: &Analysis, n: usize) {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn a_gas_has_no_structures() {
   let scene = synth::gas();
   let a = run(&scene);
@@ -71,7 +70,6 @@ fn a_gas_has_no_structures() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn b_chain_is_a_path() {
   let scene = synth::chain();
   let a = run(&scene);
@@ -81,7 +79,6 @@ fn b_chain_is_a_path() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn c_bent_chain_is_a_path() {
   let scene = synth::bent_chain();
   let a = run(&scene);
@@ -91,7 +88,6 @@ fn c_bent_chain_is_a_path() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn d_winding_chain_is_a_phase() {
   let scene = synth::winding_chain();
   let a = run(&scene);
@@ -104,7 +100,6 @@ fn d_winding_chain_is_a_phase() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn e_lattice_is_one_grain() {
   let scene = synth::triangular_lattice();
   let a = run(&scene);
@@ -119,7 +114,6 @@ fn e_lattice_is_one_grain() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn f_two_grains_differ_by_15_degrees() {
   let scene = synth::two_grains();
   let a = run(&scene);
@@ -136,7 +130,6 @@ fn f_two_grains_differ_by_15_degrees() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn g_ring_is_a_cycle() {
   let scene = synth::ring();
   let a = run(&scene);
@@ -147,7 +140,6 @@ fn g_ring_is_a_cycle() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn h_flock_moves_together() {
   let scene = synth::flock();
   let a = run(&scene);
@@ -159,7 +151,6 @@ fn h_flock_moves_together() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn i_vortex_circulates() {
   let scene = synth::vortex();
   let a = run(&scene);
@@ -170,7 +161,6 @@ fn i_vortex_circulates() {
 }
 
 #[test]
-#[ignore = "etap 2"]
 fn translation_does_not_change_the_result() {
   let params = Params::default();
   for scene in [synth::chain(), synth::winding_chain(), synth::two_grains()] {
@@ -190,5 +180,34 @@ fn translation_does_not_change_the_result() {
       };
       assert_eq!(shape(&a), shape(&b), "{shift:?}");
     }
+  }
+}
+
+#[test]
+#[ignore = "pomiar czasu: --ignored --nocapture"]
+fn timing_100k() {
+  // Świat jak w testach GPU, 4000 kropel w siatce trójkątnej na części świata i gaz.
+  let mut scene = Scene::new([3840.0, 2160.0], 3, 31);
+  for j in 0..50 {
+    for i in 0..80 {
+      let x = -1700.0 + (i as f64 + 0.5 * (j % 2) as f64) * synth::SPACING;
+      let y = -900.0 + j as f64 * synth::SPACING * 0.866;
+      scene.fixed_droplet([x, y], (i + j) as u32 % 3);
+    }
+  }
+  scene.gas(20_000.0 / (3840.0 * 2160.0), 10.0);
+  let params = Params::default();
+  let snapshot = scene.snapshot(STEP, &params);
+  let history = scene.history(STEP, &params);
+  for _ in 0..3 {
+    let started = std::time::Instant::now();
+    let a = analyze(&snapshot, &history, &params);
+    println!(
+      "{} cząstek, {} jąder, {} struktur: {:?}",
+      snapshot.len(),
+      a.cores.cores.len(),
+      a.structures.len(),
+      started.elapsed()
+    );
   }
 }

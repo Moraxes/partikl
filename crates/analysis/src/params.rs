@@ -32,7 +32,7 @@ pub struct Params {
   pub orientation_tolerance: f64,
   /// Ziarno: najmniej jąder.
   pub grain_min_cores: usize,
-  /// Stado jest globalne (fazą), gdy obiega torus albo ma co najmniej ten udział wszystkich jąder.
+  /// Stado jest globalne (fazą), gdy obiega torus albo ma co najmniej ten udział wszystkich cząstek.
   pub global_flock_fraction: f64,
   /// Klasy ruchu: porządek wirowy i polarny (nematyczny) od tej wartości.
   pub vortex_min: f64,
