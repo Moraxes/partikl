@@ -510,3 +510,69 @@ fn probe_radial() {
     assert!(ffmpeg.wait().unwrap().success());
   }
 }
+
+/// Trwałość przynależności: rozkład w jądrach, udział przelotnych w największych strukturach, czas
+/// analizy; obraz `PROBE_OUT/<krok>-persistence.png` (przelotne czerwone, trwałe turkusowe, gaz
+/// szary).
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, czyta .cache/probe/"]
+fn probe_persistence() {
+  use partikl_analysis::persistence::TRANSIENT_BELOW;
+  let out = PathBuf::from(std::env::var("PROBE_OUT").expect("PROBE_OUT: katalog wyniku"));
+  std::fs::create_dir_all(&out).unwrap();
+  let rec = Recording::read(&cache_path(&spec_path()));
+  let params = Params::default();
+  let scale: f32 = std::env::var("PROBE_SCALE").map_or(1.0, |s| s.parse().unwrap());
+  for step in probe_steps(&rec, &params) {
+    let (snapshot, history) = rec.at(step, &params);
+    let started = std::time::Instant::now();
+    let a = analyze(&snapshot, &history, &params);
+    let elapsed = started.elapsed();
+    let p = a.persistence.as_ref().expect("historia");
+    let in_core: Vec<f32> = (0..snapshot.len())
+      .filter(|&id| a.cores.labels[id] != partikl_analysis::NONE)
+      .map(|id| p[id])
+      .collect();
+    let transient = in_core.iter().filter(|&&x| x < TRANSIENT_BELOW).count();
+    let mut per: Vec<String> = Vec::new();
+    for (s, st) in a.structures.iter().enumerate().take(6) {
+      let ids = st
+        .cores
+        .iter()
+        .flat_map(|&c| a.cores.cores[c as usize].members.iter().copied());
+      let (mut t, mut all) = (0, 0);
+      for id in ids {
+        all += 1;
+        t += usize::from(p[id as usize] < TRANSIENT_BELOW);
+      }
+      per.push(format!(
+        "#{s} {:?} {all}c: {:.0}%",
+        st.kind,
+        100.0 * t as f64 / all as f64
+      ));
+    }
+    eprintln!(
+      "{step} ({elapsed:.0?}): w jądrach przelotnych {:.1}%; {}",
+      100.0 * transient as f64 / in_core.len().max(1) as f64,
+      per.join(", ")
+    );
+    render_png(
+      &out.join(format!("{step}-persistence.png")),
+      rec.world,
+      scale,
+      &snapshot.pos,
+      |id| {
+        Some(if a.cores.labels[id] == partikl_analysis::NONE {
+          [45, 45, 45]
+        } else {
+          let x = p[id];
+          [
+            (255.0 * (1.0 - x)) as u8,
+            (255.0 * x) as u8,
+            (255.0 * x) as u8,
+          ]
+        })
+      },
+    );
+  }
+}

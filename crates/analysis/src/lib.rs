@@ -16,6 +16,7 @@ pub mod grid;
 pub mod order;
 pub mod par;
 pub mod params;
+pub mod persistence;
 pub mod pipeline;
 pub mod radial;
 pub mod snapshot;

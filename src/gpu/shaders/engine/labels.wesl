@@ -6,6 +6,7 @@
 //  - MODE_STRUCTURE: indeks struktury (jak x);
 //  - MODE_CLASS: klasa (CLASS_*);
 //  - MODE_ORIENTATION: orientacja ziarna jako odcień 0..65535 (NONE poza ziarnami).
+//  - MODE_PERSISTENCE: trwałość przynależności 0..65535 (NONE: gaz albo brak historii).
 // MODE_DIRECTION nie potrzebuje etykiety: odcień z kierunku prędkości.
 
 const NONE: u32 = 0xffffffffu;
@@ -15,6 +16,7 @@ const MODE_STRUCTURE: u32 = 1u;
 const MODE_CLASS: u32 = 2u;
 const MODE_ORIENTATION: u32 = 3u;
 const MODE_DIRECTION: u32 = 4u;
+const MODE_PERSISTENCE: u32 = 5u;
 
 const CLASS_GAS: u32 = 0u;
 const CLASS_ISOLATED: u32 = 1u;
@@ -77,6 +79,10 @@ fn particle_color(mode: u32, species_color: vec3<f32>, label: vec2<u32>, vel: ve
     }
     case 4u: {
       return direction_color(vel);
+    }
+    case 5u: {
+      // Przelotne czerwone, trwałe turkusowe.
+      return select(hsv(0.5 * f32(label.y) / 65535.0, 0.85, 1.0), GREY, label.y == NONE);
     }
     default: {
       return species_color;

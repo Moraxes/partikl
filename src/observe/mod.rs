@@ -47,15 +47,17 @@ pub enum ColorMode {
   Class,
   Orientation,
   Direction,
+  Persistence,
 }
 
 impl ColorMode {
-  pub const ALL: [ColorMode; 5] = [
+  pub const ALL: [ColorMode; 6] = [
     ColorMode::Species,
     ColorMode::Structure,
     ColorMode::Class,
     ColorMode::Orientation,
     ColorMode::Direction,
+    ColorMode::Persistence,
   ];
 
   pub fn next(self) -> ColorMode {
@@ -75,6 +77,7 @@ impl ColorMode {
       ColorMode::Class => "class",
       ColorMode::Orientation => "grain orientation",
       ColorMode::Direction => "motion direction",
+      ColorMode::Persistence => "membership persistence",
     }
   }
 }
@@ -141,6 +144,11 @@ pub fn labels(analysis: &Analysis, n: usize, mode: ColorMode) -> Vec<[u32; 2]> {
             grain_hue[structure as usize]
           }
         }
+        // Trwałość 0..65535 dla cząstek w jądrach (NONE: gaz albo brak historii).
+        ColorMode::Persistence => match &analysis.persistence {
+          Some(p) if core != NONE => (p[id as usize].clamp(0.0, 1.0) * 65535.0) as u32,
+          _ => NONE,
+        },
       };
       [structure, value]
     })

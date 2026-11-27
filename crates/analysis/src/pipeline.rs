@@ -70,6 +70,8 @@ pub struct Analysis {
   pub classes: Vec<CoreClass>,
   /// Czy stabilność wiązań policzono z historii (inaczej „bez historii”).
   pub has_history: bool,
+  /// Trwałość przynależności po id cząstki (`persistence`); `None` bez historii.
+  pub persistence: Option<Vec<f32>>,
 }
 
 impl Analysis {
@@ -101,6 +103,7 @@ impl Analysis {
 pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analysis {
   let torus = snapshot.torus();
   let cores = find_cores(snapshot, params);
+  let persistence = crate::persistence::particle_persistence(snapshot, history, &cores, params);
   let n = cores.cores.len();
   let centers: Vec<[f64; 2]> = cores.cores.iter().map(|c| c.center).collect();
   // W małym świecie zasięg krawędzi musi być mniejszy niż pół krótszego boku.
@@ -111,7 +114,7 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
   let bonds::Evaluation {
     bonds,
     has_history,
-    persistence,
+    persistence: together,
   } = bonds::evaluate_all(snapshot, history, &cores.cores, &graphs.gabriel, params);
   let orders = order::core_orders(&cores.cores, &graphs.gabriel, torus, params);
   let grains = order::find_grains(&graphs.gabriel, &orders, torus, params);
@@ -178,7 +181,7 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
   }
 
   for (c, core) in cores.cores.iter().enumerate() {
-    let persistent = persistence
+    let persistent = together
       .as_ref()
       .is_none_or(|p| p[c] >= params.trivial_persistence);
     if free[c] && core.members.len() >= params.trivial_min_particles && persistent {
@@ -230,6 +233,7 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
     structures,
     classes,
     has_history,
+    persistence,
   }
 }
 

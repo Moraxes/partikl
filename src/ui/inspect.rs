@@ -447,6 +447,13 @@ pub fn legend(mode: ColorMode, graph: GraphMode, species: &[LinearRgba]) -> Vec<
       entry(LinearRgba::rgb(0.06, 0.06, 0.06), "not in a grain"),
     ],
     ColorMode::Direction => vec![note("hue = direction, brightness = speed")],
+    ColorMode::Persistence => vec![
+      note("share of history in the same core"),
+      entry(LinearRgba::rgb(1.0, 0.0, 0.0), "passing through"),
+      entry(LinearRgba::rgb(0.25, 1.0, 0.0), "half"),
+      entry(LinearRgba::rgb(0.02, 1.0, 1.0), "persistent"),
+      entry(LinearRgba::rgb(0.06, 0.06, 0.06), "gas, no history"),
+    ],
   };
   if graph != GraphMode::Off {
     entries.push(note("graph:"));
