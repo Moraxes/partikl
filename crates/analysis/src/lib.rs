@@ -6,6 +6,7 @@
 //! → wiązania (`bonds`) → porządek lokalny i ziarna (`order`), ruch (`flocks`) → struktury i klasy
 //! jąder (`pipeline`).
 
+pub mod bonds;
 pub mod cores;
 pub mod flocks;
 pub mod graphs;
