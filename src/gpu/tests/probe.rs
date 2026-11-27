@@ -407,3 +407,106 @@ fn probe_big_cores() {
     eprintln!("{step}:\n  {}", line.join("\n  "));
   }
 }
+
+/// Anatomia radialna największych struktur: liczby na stderr i mozaika kafli (gatunki, środek
+/// gęstości jako biały krzyżyk) `PROBE_OUT/<krok>-radial.png`, kafle wierszami w kolejności wypisania.
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, czyta .cache/probe/"]
+fn probe_radial() {
+  use partikl_analysis::radial::structure_anatomy;
+  let out = PathBuf::from(std::env::var("PROBE_OUT").expect("PROBE_OUT: katalog wyniku"));
+  std::fs::create_dir_all(&out).unwrap();
+  let rec = Recording::read(&cache_path(&spec_path()));
+  let params = Params::default();
+  const TILE: usize = 240;
+  const SPAN: f64 = 120.0;
+  const COLS: usize = 6;
+  const ROWS: usize = 4;
+  for step in probe_steps(&rec, &params) {
+    let (snapshot, history) = rec.at(step, &params);
+    let a = analyze(&snapshot, &history, &params);
+    let torus = snapshot.torus();
+    let mut img = vec![0u8; COLS * TILE * ROWS * TILE * 4];
+    eprintln!("{step}:");
+    let mut tile = 0;
+    for s in 0..a.structures.len() {
+      if tile == COLS * ROWS {
+        break;
+      }
+      let Some(r) = structure_anatomy(&a, &snapshot, s) else {
+        continue;
+      };
+      let st = &a.structures[s];
+      eprintln!(
+        "  #{tile:2} {:?} {}j/{}c: {} r10 {:.1} r50 {:.1} r90 {:.1} konc {:.1} dipol {:.2} kwadr {:.2} wir {:+.2} dopływ {:+.2} warstwy {:?}",
+        st.kind,
+        st.cores.len(),
+        st.particles,
+        r.kind.label(),
+        r.r10,
+        r.r50,
+        r.r90,
+        r.concentration,
+        r.dipole,
+        r.quadrupole,
+        r.swirl,
+        r.inflow,
+        r.layering
+          .iter()
+          .map(|x| x.map(|v| (v * 10.0).round() / 10.0))
+          .collect::<Vec<_>>()
+      );
+      let (ox, oy) = ((tile % COLS) * TILE, (tile / COLS) * TILE);
+      let center = torus.wrap(r.center);
+      let mut put = |x: f64, y: f64, c: [u8; 3]| {
+        let px = ((x / SPAN + 0.5) * TILE as f64) as isize;
+        let py = ((0.5 - y / SPAN) * TILE as f64) as isize;
+        if (0..TILE as isize).contains(&px) && (0..TILE as isize).contains(&py) {
+          let i = 4 * ((oy + py as usize) * COLS * TILE + ox + px as usize);
+          img[i..i + 3].copy_from_slice(&c);
+          img[i + 3] = 255;
+        }
+      };
+      // Wszystkie cząstki w kaflu (także spoza struktury, przygaszone).
+      for i in 0..snapshot.len() {
+        let d = torus.delta(center, snapshot.pos_f64(i));
+        if d[0].abs() > SPAN / 2.0 || d[1].abs() > SPAN / 2.0 {
+          continue;
+        }
+        let mut c = label_color(1000 + snapshot.species[i] * 7);
+        if a.particle_structure(snapshot.id[i]) != s as u32 {
+          c = c.map(|v| v / 3);
+        }
+        put(d[0], d[1], c);
+      }
+      for k in -4..=4 {
+        put(f64::from(k) * 0.5, 0.0, [255; 3]);
+        put(0.0, f64::from(k) * 0.5, [255; 3]);
+      }
+      tile += 1;
+    }
+    for px in img.chunks_mut(4) {
+      px[3] = 255;
+    }
+    let path = out.join(format!("{step}-radial.png"));
+    let mut ffmpeg = Command::new("ffmpeg")
+      .args([
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+        "-s",
+      ])
+      .arg(format!("{}x{}", COLS * TILE, ROWS * TILE))
+      .args(["-i", "-", "-frames:v", "1"])
+      .arg(&path)
+      .stdin(Stdio::piped())
+      .spawn()
+      .expect("ffmpeg");
+    ffmpeg.stdin.take().unwrap().write_all(&img).unwrap();
+    assert!(ffmpeg.wait().unwrap().success());
+  }
+}

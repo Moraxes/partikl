@@ -349,8 +349,20 @@ pub fn structure_text(observation: &Observation, index: u32) -> String {
     .map_or("Rg –  anisotropy –".to_string(), |(rg, an)| {
       format!("Rg {rg:.1}  anisotropy {an:.2}")
     });
+  let radial =
+    partikl_analysis::radial::structure_anatomy(analysis, &observation.snapshot, index as usize)
+      .map_or(String::new(), |r| {
+        format!(
+          "\nradial {}\n  r50 {:.1}  r90/r10 {:.1}\n  dipole {:.2}  swirl {:+.2}",
+          r.kind.label(),
+          r.r50,
+          r.concentration,
+          r.dipole,
+          r.swirl
+        )
+      });
   format!(
-    "{}  #{}\nparticles {}  cores {}\nspecies {}\nwinding {winding}\nmotion {}\n  polar {:.2}  vortex {:.2}\n  |v| {:.1}  omega {:.3}\n{shape}\nchainness {:.2}",
+    "{}  #{}\nparticles {}  cores {}\nspecies {}\nwinding {winding}\nmotion {}\n  polar {:.2}  vortex {:.2}\n  |v| {:.1}  omega {:.3}\n{shape}\nchainness {:.2}{radial}",
     kind_label(s.kind),
     index,
     s.particles,

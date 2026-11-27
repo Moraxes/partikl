@@ -17,6 +17,7 @@ pub mod order;
 pub mod par;
 pub mod params;
 pub mod pipeline;
+pub mod radial;
 pub mod snapshot;
 pub mod spectra;
 pub mod synth;

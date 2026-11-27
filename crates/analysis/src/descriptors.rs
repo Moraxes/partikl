@@ -71,6 +71,8 @@ pub struct ObjectDescriptor {
   pub motion_kind: MotionKind,
   /// Ranga nawinięcia: 0 obiekt, 1 pas, 2 wypełnia torus.
   pub winding_rank: usize,
+  /// Anatomia radialna (`radial`); `None` bez dominującego jądra, przy nawinięciu albo za małej.
+  pub radial: Option<crate::radial::Radial>,
 }
 
 /// Deskryptor fazy (ziarna siatki, stada globalnego albo łańcucha obiegającego torus).
@@ -264,6 +266,7 @@ fn describe(ctx: &Context, index: usize, hole_cell: f64) -> ObjectDescriptor {
     omega: s.motion.omega,
     motion_kind: s.motion_kind,
     winding_rank: s.winding.rank(),
+    radial: crate::radial::structure_anatomy_with(analysis, ctx.snapshot, &ctx.index, index),
   };
   if !s.winding.is_trivial() || s.particles == 0 {
     return d;
