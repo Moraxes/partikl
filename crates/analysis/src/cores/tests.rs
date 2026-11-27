@@ -272,7 +272,7 @@ fn describes_a_core_across_the_corner() {
   s.types = 3;
   s.species = vec![2, 0, 2, 2, 0, 2];
   s.vel = (0..6).map(|i| [i as f32, 2.0]).collect();
-  let got = find_cores(&s, &Params::default());
+  let got = find_cores(&s, &params(5.0, 6));
   assert_eq!(got.cores.len(), 1);
   let core = &got.cores[0];
   assert_eq!(core.members, [0, 1, 2, 3, 4, 5]);
@@ -384,7 +384,7 @@ fn translation_does_not_change_the_result() {
   let pos: Vec<[f64; 2]> = pos.iter().map(|p| p.map(grid)).collect();
   let s = snapshot_of(world, &pos);
   let torus = s.torus();
-  let params = Params::default();
+  let params = params(5.0, 6);
   let want = find_cores(&s, &params);
   assert!(want.cores.len() >= 10);
   for _ in 0..20 {
@@ -478,9 +478,8 @@ fn synthetic_scenes_give_one_core_per_droplet() {
 fn gas_has_almost_no_cores() {
   let s = synth::gas().snapshot(STEP, &Params::default());
   // Przy `min_pts = 6` gęstość gazu daje przypadkowe skupiska (ok. 0,3% cząstek ma ≥ 5 sąsiadów).
-  let default = find_cores(&s, &Params::default());
-  println!("gaz, min_pts 6: {} jąder", default.cores.len());
-  assert!(default.cores.len() < 60, "{}", default.cores.len());
+  let six = find_cores(&s, &params(5.0, 6));
+  assert!(six.cores.len() < 60, "{}", six.cores.len());
   for min_pts in [8, 10] {
     let got = find_cores(&s, &params(5.0, min_pts));
     assert!(
