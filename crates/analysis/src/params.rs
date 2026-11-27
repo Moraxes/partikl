@@ -7,6 +7,12 @@ pub struct Params {
   pub eps: f64,
   /// DBSCAN: ile cząstek w promieniu `eps` (razem z samą cząstką) czyni ją rdzeniową.
   pub min_pts: usize,
+  /// DBSCAN przy gęstym tle: cząstka rdzeniowa potrzebuje co najmniej tyle razy więcej sąsiadów
+  /// niż średnio w promieniu `eps` przy jednostajnym rozkładzie (N/pole · π·eps²); próg to większa
+  /// z tej liczby i `min_pts` (`effective_min_pts`). 0 wyłącza. W rzadkim świecie (100 tys. na
+  /// 3840×2160: średnio ok. 1 sąsiad) nic nie zmienia, w gęstym (ekran laptopa, ok. 5) chroni
+  /// przed zlewaniem całego tła w jądra.
+  pub min_pts_background: f64,
   /// DBSCAN z prędkością: sąsiedzi to pary z |Δx|² + (τ·|Δv|)² ≤ eps² (τ w sekundach; 0 wyłącza).
   /// Prędkość to średnia z migawek okna historii (bez historii chwilowa). Rozdziela strumienie
   /// mijające się w tym samym miejscu; sąsiedzi w wirze mają małe Δv (ω·odległość), więc wiry
@@ -53,12 +59,27 @@ pub struct Params {
   pub jaccard_min: f64,
 }
 
+impl Params {
+  /// Próg DBSCAN dla `n` cząstek na polu `area` (`min_pts_background`).
+  pub fn effective_min_pts(&self, n: usize, area: f64) -> usize {
+    let expected =
+      n as f64 / area.max(f64::MIN_POSITIVE) * std::f64::consts::PI * self.eps * self.eps;
+    let background = (self.min_pts_background * expected).ceil();
+    if background.is_finite() && background > self.min_pts as f64 {
+      background as usize
+    } else {
+      self.min_pts
+    }
+  }
+}
+
 impl Default for Params {
   fn default() -> Self {
     Params {
       eps: 5.0,
       min_pts: 8,
       velocity_tau: 0.0,
+      min_pts_background: 0.0,
       edge_range: 45.0,
       dt: 0.01,
       window_stride: 25,

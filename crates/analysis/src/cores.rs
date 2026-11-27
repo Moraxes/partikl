@@ -631,7 +631,8 @@ fn describe(
   }
 }
 
-/// Jądra migawki. Korzysta z `params.eps` i `params.min_pts`.
+/// Jądra migawki. Korzysta z `params.eps`, `params.velocity_tau` i progu
+/// `params.effective_min_pts` (`min_pts` albo wielokrotność tła).
 pub fn find_cores(snapshot: &Snapshot, params: &Params) -> CoreSet {
   let eps = params.eps;
   assert!(eps > 0.0 && eps.is_finite(), "eps {eps}");
@@ -655,7 +656,7 @@ pub fn find_cores(snapshot: &Snapshot, params: &Params) -> CoreSet {
     Vec::new()
   };
   let mut grid = Cells::new(torus, &wrapped, &scaled_vel, &snapshot.id, eps);
-  grid.mark_cores(eps2, params.min_pts);
+  grid.mark_cores(eps2, params.effective_min_pts(n, torus.area()));
 
   let mut uf = UnionFind::new(grid.cells.len());
   for (a, b, image) in grid.links(eps2).into_iter().flatten() {
