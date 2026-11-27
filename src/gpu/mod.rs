@@ -153,9 +153,23 @@ pub fn random_colors(n: usize, rng: &mut impl Rng) -> Vec<Color> {
 /// Bieżące kolory typów cząstek: z nich powstaje bufor `GpuSim::colors`, którego świat główny
 /// nie odczyta.
 #[derive(Resource)]
-struct Palette(Vec<LinearRgba>);
+pub struct Palette(Vec<LinearRgba>);
 
 impl Palette {
+  /// Kolor gatunku `species` (`None` poza paletą).
+  pub fn color(&self, species: usize) -> Option<LinearRgba> {
+    self.0.get(species).copied()
+  }
+
+  /// Liczba kolorów (gatunków).
+  pub fn len(&self) -> usize {
+    self.0.len()
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
   fn new(colors: Vec<Color>) -> Self {
     Palette(colors.into_iter().map(LinearRgba::from).collect())
   }

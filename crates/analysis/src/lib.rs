@@ -8,6 +8,8 @@
 
 pub mod bonds;
 pub mod cores;
+pub mod descriptors;
+pub mod diversity;
 pub mod flocks;
 pub mod graphs;
 pub mod grid;

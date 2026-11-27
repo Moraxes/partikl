@@ -11,7 +11,14 @@ use crate::args::ProgramArgs;
 use crate::gpu::{
   RenderQuality, RerollColors, RerollMatrix, RerollState, SIM_SPEED, SamplingCap, Substeps,
 };
+use crate::observe::ColorMode;
 use crate::options::{RuleSchema, SimOptions, SimState};
+
+mod graph;
+mod inspect;
+
+pub use graph::GraphMode;
+pub use inspect::ViewState;
 
 pub struct UiPlugin;
 
@@ -19,6 +26,7 @@ impl Plugin for UiPlugin {
   fn build(&self, app: &mut App) {
     app
       .add_plugins(FrameTimeDiagnosticsPlugin::default())
+      .add_plugins((inspect::InspectPlugin, graph::GraphPlugin))
       .add_systems(Startup, init_ui)
       .add_systems(
         Update,
@@ -49,6 +57,7 @@ const HUD_FONT: &[u8] = include_bytes!("../../assets/FiraMono-Regular.ttf");
 
 pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
   let font = fonts.add(Font::from_bytes(HUD_FONT.to_vec()));
+  commands.insert_resource(inspect::HudFont(font.clone()));
   commands.spawn((
     Hud,
     Text::new(""),
@@ -70,7 +79,9 @@ pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
 
 /// Treść napisów: FPS (`None`, dopóki nie ma średniej), prędkość symulacji w procentach czasu
 /// rzeczywistego (tylko gdy zwalnia poniżej 97%), opcje z klawiszami, próg próbkowania `candidates`,
-/// podkroki `substeps` (tylko gdy K > 1) i klawisze losowania.
+/// podkroki `substeps` (tylko gdy K > 1), widok podglądu struktur `view` (tryb kolorów V, graf G,
+/// panel L) i klawisze losowania.
+#[allow(clippy::too_many_arguments)]
 pub fn hud_text(
   fps: Option<f64>,
   speed: Option<f64>,
@@ -79,6 +90,7 @@ pub fn hud_text(
   quality: &RenderQuality,
   candidates: u32,
   substeps: u32,
+  view: ViewState,
 ) -> String {
   let fps = fps.map_or("–".to_string(), |fps| format!("{fps:.0}"));
   let speed = speed
@@ -104,9 +116,12 @@ pub fn hud_text(
     })
     .collect();
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\ncolors {}  V\ngraph {}  G\npanel {}  L\nselect  Tab / right click\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
+    view.colors.label(),
+    view.graph.label(),
+    on_off(view.panel),
   )
 }
 
@@ -118,6 +133,9 @@ pub fn update_text(
   quality: Res<RenderQuality>,
   cap: Res<SamplingCap>,
   substeps: Res<Substeps>,
+  colors: Res<ColorMode>,
+  graph: Res<GraphMode>,
+  panel: Res<inspect::PanelVisible>,
   query: Query<Entity, With<Hud>>,
   mut writer: TextUiWriter,
 ) {
@@ -134,6 +152,11 @@ pub fn update_text(
     &quality,
     cap.0,
     substeps.get(),
+    ViewState {
+      colors: *colors,
+      graph: *graph,
+      panel: panel.0,
+    },
   );
   let mut current = writer.text(entity, 0);
   // Bez zapisu, gdy bez zmian: zapis oznacza tekst do ponownego układu.

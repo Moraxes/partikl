@@ -211,3 +211,72 @@ fn timing_100k() {
     );
   }
 }
+
+#[test]
+fn small_world_does_not_panic() {
+  let mut scene = Scene::new([80.0, 70.0], 2, 41);
+  scene.fixed_droplet([0.0, 0.0], 0);
+  scene.fixed_droplet([22.0, 0.0], 1);
+  let a = run_without_history(&scene);
+  assert_eq!(a.cores.cores.len(), 2);
+}
+
+/// Bez historii rozrzucone, odległe jądra nie sklejają się w jedną fazę.
+#[test]
+fn without_history_distant_cores_stay_apart() {
+  use rand::prelude::*;
+  let mut scene = Scene::new([1200.0, 1000.0], 2, 42);
+  let torus = crate::Torus {
+    size: [1200.0, 1000.0],
+  };
+  let mut rng = StdRng::seed_from_u64(42);
+  let mut placed: Vec<[f64; 2]> = Vec::new();
+  // Losowo, co najmniej 34 od siebie (poza `instant_rigid_max`, w zasięgu krawędzi).
+  while placed.len() < 400 {
+    let p = [
+      rng.random_range(-600.0..600.0),
+      rng.random_range(-500.0..500.0),
+    ];
+    if placed.iter().all(|&q| torus.dist(p, q) >= 34.0) {
+      scene.fixed_droplet(p, placed.len() as u32 % 2);
+      placed.push(p);
+    }
+  }
+  let a = run_without_history(&scene);
+  assert!(!a.has_history);
+  let sizes: Vec<_> = a
+    .structures
+    .iter()
+    .map(|s| (s.kind, s.cores.len()))
+    .collect();
+  let near: Vec<_> = a
+    .bonds
+    .iter()
+    .filter(|b| b.bonded())
+    .map(|b| b.edge.dist)
+    .collect();
+  assert!(
+    a.structures.is_empty(),
+    "{sizes:?} {near:?} jąder {}",
+    a.cores.cores.len()
+  );
+}
+
+fn run_without_history(scene: &Scene) -> Analysis {
+  let params = Params::default();
+  analyze(&scene.snapshot(STEP, &params), &History::new(0), &params)
+}
+
+#[test]
+fn history_replaces_a_frame_of_the_same_step() {
+  let params = Params::default();
+  let scene = synth::chain();
+  let mut history = scene.history(STEP, &params);
+  let n = history.len();
+  history.push(crate::Frame::from_snapshot(&scene.snapshot(STEP, &params)));
+  assert_eq!(history.len(), n);
+  history.push(crate::Frame::from_snapshot(
+    &scene.snapshot(STEP - 1, &params),
+  ));
+  assert_eq!(history.len(), 1);
+}

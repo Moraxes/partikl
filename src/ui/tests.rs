@@ -162,7 +162,16 @@ fn hud_text_shows_fps_and_options() {
     hdr: true,
     ..RenderQuality::default()
   };
-  let text = hud_text(Some(59.6), Some(100.0), &schema, &options, &quality, 256, 1);
+  let text = hud_text(
+    Some(59.6),
+    Some(100.0),
+    &schema,
+    &options,
+    &quality,
+    256,
+    1,
+    ViewState::default(),
+  );
   assert!(text.contains("60 fps"), "{text}");
   assert!(text.contains("candidates 256  C"), "{text}");
   assert!(text.contains("hdr on"), "{text}");
@@ -175,7 +184,8 @@ fn hud_text_shows_fps_and_options() {
       &SimOptions::default(),
       &RenderQuality::default(),
       DEFAULT_MAX_CANDIDATES,
-      1
+      1,
+      ViewState::default()
     )
     .contains("– fps")
   );
@@ -189,6 +199,7 @@ fn hud_text_shows_fps_and_options() {
     &quality,
     DEFAULT_MAX_CANDIDATES,
     1,
+    ViewState::default(),
   );
   assert!(slow.contains("sim speed 55%"), "{slow}");
 }
@@ -206,6 +217,7 @@ fn hud_shows_substeps_only_above_one() {
       &RenderQuality::default(),
       DEFAULT_MAX_CANDIDATES,
       k,
+      ViewState::default(),
     )
   };
   assert!(!hud(1).contains("substeps"), "{}", hud(1));
@@ -486,8 +498,30 @@ fn hud_lists_reroll_keys() {
     &RenderQuality::default(),
     DEFAULT_MAX_CANDIDATES,
     1,
+    ViewState::default(),
   );
   assert!(text.contains("new matrix  R"), "{text}");
   assert!(text.contains("new particles  T"), "{text}");
   assert!(text.contains("new colors  Y"), "{text}");
+}
+
+#[test]
+fn hud_lists_view_modes() {
+  let text = hud_text(
+    Some(60.0),
+    None,
+    &builtin_schema(),
+    &SimOptions::default(),
+    &RenderQuality::default(),
+    DEFAULT_MAX_CANDIDATES,
+    1,
+    ViewState {
+      colors: ColorMode::Class,
+      graph: GraphMode::Bonds,
+      panel: false,
+    },
+  );
+  assert!(text.contains("colors class  V"), "{text}");
+  assert!(text.contains("graph all bonds  G"), "{text}");
+  assert!(text.contains("panel off  L"), "{text}");
 }

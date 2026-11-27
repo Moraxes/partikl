@@ -71,7 +71,7 @@ fn instant_bond(edge: Edge, a: &Core, b: &Core, params: &Params) -> Bond {
     edge,
     stability: None,
     comoving: f64::from(moving),
-    rigid: edge.dist <= params.edge_range,
+    rigid: edge.dist <= params.instant_rigid_max,
     moving,
     forces: None,
   }
@@ -116,7 +116,7 @@ fn window_bond(
 }
 
 /// Wiązania krawędzi `edges` (w tej samej kolejności) i czy użyto historii. Liczą się migawki
-/// historii nie późniejsze niż `snapshot`; sama migawka jest dokładana, jeśli historia jej nie ma.
+/// historii z okna `(window_frames − 1)·window_stride` kroków przed `snapshot` (włącznie); sama migawka jest dokładana, jeśli historia jej nie ma.
 /// Mniej niż `params.min_window_frames` migawek: wiązania „bez historii”.
 pub fn evaluate(
   snapshot: &Snapshot,
@@ -126,9 +126,12 @@ pub fn evaluate(
   params: &Params,
 ) -> (Vec<Bond>, bool) {
   let torus = snapshot.torus();
+  let span = (params.window_frames.max(1) as u64 - 1) * params.window_stride;
   let mut frames: Vec<&Frame> = history
     .frames()
-    .filter(|f| f.step <= snapshot.step && f.pos.len() == snapshot.len())
+    .filter(|f| {
+      f.step <= snapshot.step && f.step + span >= snapshot.step && f.pos.len() == snapshot.len()
+    })
     .collect();
   let current;
   if frames.last().is_none_or(|f| f.step < snapshot.step) {

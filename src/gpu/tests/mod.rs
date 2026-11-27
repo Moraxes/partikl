@@ -17,6 +17,7 @@ mod clusters;
 mod default_rules;
 mod engine;
 mod force_scales;
+mod force_split;
 mod macro_stats;
 mod observe;
 mod record;

@@ -94,7 +94,11 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
   let cores = find_cores(snapshot, params);
   let n = cores.cores.len();
   let centers: Vec<[f64; 2]> = cores.cores.iter().map(|c| c.center).collect();
-  let graphs = build_graphs(&centers, torus, params.edge_range);
+  // W małym świecie zasięg krawędzi musi być mniejszy niż pół krótszego boku.
+  let max_len = params
+    .edge_range
+    .min(0.499 * torus.size[0].min(torus.size[1]));
+  let graphs = build_graphs(&centers, torus, max_len);
   let (bonds, has_history) =
     bonds::evaluate(snapshot, history, &cores.cores, &graphs.gabriel, params);
   let orders = order::core_orders(&cores.cores, &graphs.gabriel, torus, params);
@@ -103,19 +107,26 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
   // Jądra jeszcze nieprzydzielone do żadnej struktury.
   let mut free = vec![true; n];
   let mut found: Vec<(StructureKind, Component)> = Vec::new();
-  for grain in &grains.grains {
-    let mask = mask_of(n, &grain.cores);
-    // Ziarno jest spójne krawędziami między jego jądrami (podzbiór grafu Gabriela).
-    let mut parts = subset_components(n, &mask, graphs.gabriel.iter());
-    parts.sort_by_key(|c| std::cmp::Reverse(c.members.len()));
-    if let Some(mut part) = parts.into_iter().next() {
-      // Gdyby ziarno rozpadło się na kawałki w samym grafie (nie powinno), bierzemy największy;
-      // nawinięcie ziarna z `find_grains` jest pewniejsze niż z innego zbioru krawędzi.
-      part.winding = grain.winding.clone();
-      found.push((StructureKind::Grain(grain.n), part));
+  // Wszystkie ziarna naraz: krawędzie Gabriela o obu końcach w tym samym ziarnie. Offsety i
+  // nawinięcie z tego samego zbioru krawędzi, więc są spójne.
+  let in_grain = |e: &&Edge| {
+    let g = grains.grain_of[e.a as usize];
+    g != NONE && g == grains.grain_of[e.b as usize]
+  };
+  let grain_mask: Vec<bool> = grains.grain_of.iter().map(|&g| g != NONE).collect();
+  let mut grain_parts = subset_components(n, &grain_mask, graphs.gabriel.iter().filter(in_grain));
+  // Gdyby ziarno rozpadło się w grafie na kawałki (nie powinno), zostaje największy.
+  grain_parts.sort_by_key(|c| std::cmp::Reverse(c.members.len()));
+  let mut taken = vec![false; grains.grains.len()];
+  for part in grain_parts {
+    let g = grains.grain_of[part.members[0] as usize] as usize;
+    if !std::mem::replace(&mut taken[g], true) {
+      found.push((StructureKind::Grain(grains.grains[g].n), part));
     }
-    for &c in &grain.cores {
-      free[c as usize] = false;
+  }
+  for (c, &g) in grains.grain_of.iter().enumerate() {
+    if g != NONE {
+      free[c] = false;
     }
   }
   let boundary = order::boundary_cores(&graphs.gabriel, &grains);
@@ -151,9 +162,10 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
     found.push((kind, part));
   }
 
+  let index = snapshot.index_by_id();
   let mut structures: Vec<Structure> = found
     .into_iter()
-    .map(|(kind, part)| structure(snapshot, &cores, torus, params, kind, part))
+    .map(|(kind, part)| structure(snapshot, &index, &cores, torus, params, kind, part))
     .collect();
   structures.sort_by(|x, y| {
     y.particles
@@ -190,14 +202,6 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
   }
 }
 
-fn mask_of(n: usize, members: &[u32]) -> Vec<bool> {
-  let mut mask = vec![false; n];
-  for &c in members {
-    mask[c as usize] = true;
-  }
-  mask
-}
-
 /// Składowe (co najmniej dwa jądra) grafu na jądrach z `mask` po krawędziach o obu końcach w `mask`.
 fn subset_components<'a>(
   n: usize,
@@ -220,13 +224,13 @@ fn subset_components<'a>(
 /// obraz, cząstka najkrótszym przesunięciem od środka swojego jądra).
 fn structure(
   snapshot: &Snapshot,
+  index: &[u32],
   cores: &CoreSet,
   torus: Torus,
   params: &Params,
   kind: StructureKind,
   part: Component,
 ) -> Structure {
-  let index = snapshot.index_by_id();
   let (mut pos, mut vel) = (Vec::new(), Vec::new());
   for (&c, offset) in part.members.iter().zip(&part.offsets) {
     let core = &cores.cores[c as usize];
@@ -240,7 +244,13 @@ fn structure(
     }
   }
   let weight = vec![1.0; pos.len()];
-  let motion = flocks::motion(&pos, &vel, &weight);
+  let mut motion = flocks::motion(&pos, &vel, &weight);
+  if !part.winding.is_trivial() {
+    // Struktura bez brzegu: rozwinięcie jest określone tylko modulo krata nawinięć, więc wir i
+    // prędkość kątowa wokół środka nie mają sensu.
+    motion.vortex = 0.0;
+    motion.omega = 0.0;
+  }
   Structure {
     kind,
     particles: pos.len() as u32,

@@ -21,37 +21,42 @@ const SNAPSHOTS: [u64; 3] = [2000, 3000, 4000];
 /// Cząstki do sprawdzenia lustra: tylko takie, dla których GPU nie próbkuje sąsiadów.
 const CHECK_SAMPLE: usize = 2_000;
 
-type V = (f64, f64);
+pub(super) type V = (f64, f64);
 
-fn add(a: V, b: V) -> V {
+pub(super) fn add(a: V, b: V) -> V {
   (a.0 + b.0, a.1 + b.1)
 }
 
-fn scale(k: f64, a: V) -> V {
+pub(super) fn scale(k: f64, a: V) -> V {
   (k * a.0, k * a.1)
 }
 
-fn norm(v: V) -> f64 {
+pub(super) fn norm(v: V) -> f64 {
   (v.0 * v.0 + v.1 * v.1).sqrt()
 }
 
 /// Siły jednej cząstki (tak, jak wchodzą do sumy) i dane pomocnicze.
 #[derive(Clone, Copy, Default)]
-struct Forces {
-  attraction: V,
-  separation: V,
-  alignment: V,
-  cohesion: V,
-  total: V,
+pub(super) struct Forces {
+  pub(super) attraction: V,
+  pub(super) separation: V,
+  pub(super) alignment: V,
+  pub(super) cohesion: V,
+  pub(super) total: V,
   /// Poprawka prędkości z rozsuwania (`corr / dt`).
-  overlap_dv: V,
-  n_sep: f64,
-  neighbours: f64,
-  kernel_w: f64,
+  pub(super) overlap_dv: V,
+  pub(super) n_sep: f64,
+  pub(super) neighbours: f64,
+  pub(super) kernel_w: f64,
 }
 
 /// Lustro `pair_interact` i sił z `integrate_particle`.
-fn forces(spec: &ParticleSpec, particles: &[GpuParticle], grid: &Grid, i: usize) -> Forces {
+pub(super) fn forces(
+  spec: &ParticleSpec,
+  particles: &[GpuParticle],
+  grid: &Grid,
+  i: usize,
+) -> Forces {
   let u = &spec.params;
   let me = &particles[i];
   let vel = (me.vel[0] as f64, me.vel[1] as f64);
@@ -213,7 +218,7 @@ pub(super) fn gpu_candidates(state: &[GpuParticle]) -> Vec<u32> {
 }
 
 /// Lustro względem GPU: jeden krok z `state`, porównanie prędkości cząstek bez próbkowania.
-fn check_mirror(
+pub(super) fn check_mirror(
   harness: &mut Harness,
   spec: &ParticleSpec,
   state: &[GpuParticle],

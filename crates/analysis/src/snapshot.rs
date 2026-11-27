@@ -112,16 +112,16 @@ impl History {
     }
   }
 
-  /// Dodaje migawkę (najstarsza wypada). Krok nierosnący albo inna liczba cząstek oznacza nową
-  /// symulację: historia zaczyna się od nowa.
+  /// Dodaje migawkę (najstarsza wypada). Ten sam krok co ostatnia podmienia ją; krok mniejszy albo
+  /// inna liczba cząstek oznacza nową symulację: historia zaczyna się od nowa.
   pub fn push(&mut self, frame: impl Into<Arc<Frame>>) {
     let frame = frame.into();
-    if self
-      .frames
-      .back()
-      .is_some_and(|last| last.step >= frame.step || last.pos.len() != frame.pos.len())
-    {
-      self.frames.clear();
+    if let Some(last) = self.frames.back() {
+      if last.pos.len() != frame.pos.len() || last.step > frame.step {
+        self.frames.clear();
+      } else if last.step == frame.step {
+        self.frames.pop_back();
+      }
     }
     if self.frames.len() == self.capacity {
       self.frames.pop_front();

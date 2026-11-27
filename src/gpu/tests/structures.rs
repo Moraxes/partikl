@@ -1,27 +1,39 @@
 //! Struktury w prawdziwej symulacji (headless GPU) przez bibliotekę `partikl-analysis`: jądra,
-//! wiązania z historii, fazy i obiekty. Na razie przegląd (stdout); pomiar z deskryptorami to etap 3
-//! planu `docs/observability/plan.md`.
+//! wiązania z historii, fazy i obiekty (plan `docs/observability/plan.md`, etap 3).
+//!
+//! - `inspect_structures`: przegląd na stdout.
+//! - `measure_structures`: pomiar do `.artifacts/<STRUCT_OUT>` (domyślnie `structures/run`):
+//!   `objects.csv`, `phases.csv`, `summary.csv`. Analizy w krokach `STRUCT_STEPS − 1000`, `− 500`
+//!   i `STRUCT_STEPS` (każda z historią w oknie przed nią); skłonność i różnorodność z ostatniej,
+//!   trwałość przez wszystkie trzy. `STRUCT_SEEDS` liczba ziaren cząstek na macierz (1).
 //!
 //! Zmienne jak w `macro_stats` (`MACRO_RUNS`, `MACRO_OPTIONS`, `MACRO_PARAMS`), `STRUCT_STEPS`
-//! (domyślnie 3000, krok ostatniej migawki).
-//! `gate-run --resource cargo --resource gpu -- cargo test --release --quiet inspect_structures -- --ignored --nocapture`
+//! (domyślnie 3000 w przeglądzie, 4000 w pomiarze).
+//! `gate-run --resource cargo --resource gpu -- cargo test --release --quiet measure_structures -- --ignored --nocapture`
 
-use super::macro_stats::{MS_N, MS_WORLD, env_setup, matrices, selected};
+use std::fmt::Write as _;
+
+use super::macro_stats::{MS_N, MS_WORLD, artifacts_dir, env_setup, matrices, selected};
 use super::*;
 use crate::observe;
-use partikl_analysis::{Frame, History, Params, analyze};
+use partikl_analysis::descriptors::{describe_phases, describe_structures};
+use partikl_analysis::diversity::{morphotype_hill, persistent, propensity, vendi};
+use partikl_analysis::{Analysis, Frame, History, Params, Snapshot, analyze};
 
-/// Przebieg do kroku `last` z historią migawek w oknie przed nim; zwraca stan końcowy i historię.
+/// Przebieg od kroku `now` do `last` z historią migawek w oknie przed `last`; zwraca stan końcowy
+/// (ostatni zwrócony stan to `last`) i historię.
 pub(super) fn run_with_history(
   harness: &mut Harness,
   types: usize,
+  now: u64,
   last: u64,
   params: &Params,
-) -> (partikl_analysis::Snapshot, History) {
+) -> (Snapshot, History) {
   let span = (params.window_frames as u64 - 1) * params.window_stride;
   let mut history = History::new(params.window_frames);
   let mut step = last - span;
-  let mut state = harness.run(step);
+  assert!(step > now, "okno historii przed bieżącym krokiem");
+  let mut state = harness.run(step - now);
   loop {
     let snapshot = observe::snapshot(&state, MS_WORLD, types, step);
     history.push(Frame::from_snapshot(&snapshot));
@@ -48,7 +60,7 @@ fn inspect_structures() {
     let Some(mut harness) = Harness::new(options, spec, particles, MS_WORLD) else {
       return;
     };
-    let (snapshot, history) = run_with_history(&mut harness, types, last, &params);
+    let (snapshot, history) = run_with_history(&mut harness, types, 0, last, &params);
     let started = std::time::Instant::now();
     let a = analyze(&snapshot, &history, &params);
     let elapsed = started.elapsed();
@@ -94,4 +106,171 @@ fn inspect_structures() {
       );
     }
   }
+}
+
+/// Najmniejsza liczność struktury trwałej w skłonności.
+const S_MIN: usize = 100;
+
+fn opt(x: Option<f64>) -> String {
+  x.map_or(String::new(), |v| format!("{v:.4}"))
+}
+
+#[test]
+#[ignore = "pomiar: uruchamiany ręcznie, zapisuje do .artifacts/"]
+fn measure_structures() {
+  let out = std::env::var("STRUCT_OUT").unwrap_or_else(|_| "structures/run".into());
+  let dir = artifacts_dir(&out);
+  std::fs::create_dir_all(&dir).unwrap();
+  let last: u64 = std::env::var("STRUCT_STEPS").map_or(4000, |s| s.parse().unwrap());
+  let seeds: u64 = std::env::var("STRUCT_SEEDS").map_or(1, |s| s.parse().unwrap());
+  let params = Params::default();
+  let mut objects = String::from(
+    "matrix,seed,structure,kind,particles,cores,multispecies,rg,rg_norm,anisotropy,holes,\
+     chainness,leaves,wl_hash,polar,omega,motion,winding,persistent\n",
+  );
+  let mut phases = String::from(
+    "matrix,seed,structure,kind,n,pattern,spacing,spacing_ratio,area_share,particle_share,cores,\
+     particles,defect_density,polar,nematic,motion,winding\n",
+  );
+  let mut summary = String::from(
+    "matrix,seed,cores,in_cores,structures,objects,phases,persistent,phi_bound,phi_objects,\
+     mean_size_w,s_max_frac,multispecies,assort_r,assort_z,morph_richness,morph_hill,vendi,\
+     has_history,analysis_ms\n",
+  );
+  for (k, (name, types, spec)) in matrices().into_iter().enumerate() {
+    if !selected(&name) {
+      continue;
+    }
+    for seed in 0..seeds {
+      let (options, spec) = env_setup(spec.clone());
+      let mut rng = StdRng::seed_from_u64(1000 + k as u64 + 7919 * seed);
+      let particles = initial_particles(MS_N, types, MS_WORLD, &mut rng);
+      let Some(mut harness) = Harness::new(options, spec, particles, MS_WORLD) else {
+        return;
+      };
+      let mut analyses: Vec<Analysis> = Vec::new();
+      let mut snapshot = Snapshot::default();
+      let mut now = 0;
+      let mut elapsed = std::time::Duration::ZERO;
+      for at in [last - 1000, last - 500, last] {
+        let (snap, history) = run_with_history(&mut harness, types, now, at, &params);
+        now = at;
+        let started = std::time::Instant::now();
+        analyses.push(analyze(&snap, &history, &params));
+        elapsed = started.elapsed();
+        snapshot = snap;
+      }
+      let refs: Vec<&Analysis> = analyses.iter().collect();
+      let a = *refs.last().unwrap();
+      let keep = persistent(&refs);
+      let prop = propensity(&refs, MS_N, S_MIN, 17);
+      let descriptors = describe_structures(a, &snapshot);
+      for d in &descriptors {
+        writeln!(
+          objects,
+          "{name},{seed},{},{:?},{},{},{},{},{},{},{},{:.4},{},{:016x},{:.4},{:.4},{:?},{},{}",
+          d.structure,
+          d.kind,
+          d.particles,
+          d.cores,
+          d.multispecies,
+          opt(d.rg),
+          opt(d.rg_norm),
+          opt(d.anisotropy),
+          d.holes.map_or(String::new(), |h| h.to_string()),
+          d.chainness,
+          d.leaves,
+          d.wl_hash,
+          d.polar,
+          d.omega,
+          d.motion_kind,
+          d.winding_rank,
+          keep[d.structure as usize],
+        )
+        .unwrap();
+      }
+      for p in describe_phases(a, &snapshot) {
+        writeln!(
+          phases,
+          "{name},{seed},{},{:?},{},{},{},{},{},{:.4},{},{},{},{:.4},{:.4},{:?},{}",
+          p.structure,
+          p.kind,
+          p.n.map_or(String::new(), |n| n.to_string()),
+          p.pattern,
+          opt(p.spacing),
+          opt(p.spacing_ratio),
+          opt(p.area_share),
+          p.particle_share,
+          p.cores,
+          p.particles,
+          opt(p.defect_density),
+          p.polar,
+          p.nematic,
+          p.motion_kind,
+          p.winding_rank,
+        )
+        .unwrap();
+      }
+      // Różnorodność obiektów trwałych o liczności co najmniej S_MIN: morfotypy WL i Vendi po
+      // deskryptorach ciągłych.
+      let chosen: Vec<_> = descriptors
+        .iter()
+        .filter(|d| {
+          !d.kind.is_phase() && keep[d.structure as usize] && d.particles as usize >= S_MIN
+        })
+        .collect();
+      let hashes: Vec<u64> = chosen.iter().map(|d| d.wl_hash).collect();
+      let (richness, hill) = morphotype_hill(&hashes);
+      let features: Vec<Vec<f64>> = chosen
+        .iter()
+        .map(|d| {
+          vec![
+            f64::from(d.particles).ln(),
+            f64::from(d.cores).ln(),
+            d.rg_norm.unwrap_or(0.0),
+            d.anisotropy.unwrap_or(0.0),
+            d.chainness,
+            d.polar,
+            d.omega.abs(),
+            f64::from(d.multispecies),
+          ]
+        })
+        .collect();
+      let diversity = if features.len() >= 2 {
+        vendi(&features)
+      } else {
+        features.len() as f64
+      };
+      let in_cores: usize = a.cores.cores.iter().map(|c| c.members.len()).sum();
+      let n_phases = a.structures.iter().filter(|s| s.kind.is_phase()).count();
+      writeln!(
+        summary,
+        "{name},{seed},{},{:.4},{},{},{n_phases},{},{:.4},{:.4},{:.1},{:.4},{:.4},{},{},{richness},\
+         {hill:.3},{diversity:.3},{},{:.1}",
+        a.cores.cores.len(),
+        in_cores as f64 / MS_N as f64,
+        a.structures.len(),
+        a.structures.len() - n_phases,
+        keep.iter().filter(|&&k| k).count(),
+        prop.phi_bound,
+        prop.phi_objects,
+        prop.mean_size_weighted,
+        prop.s_max_fraction,
+        prop.multispecies_fraction,
+        prop
+          .assortativity
+          .map_or(String::new(), |x| format!("{:.3}", x.r)),
+        prop
+          .assortativity
+          .map_or(String::new(), |x| format!("{:.2}", x.z)),
+        a.has_history,
+        elapsed.as_secs_f64() * 1000.0,
+      )
+      .unwrap();
+      eprintln!("{name} s{seed}: {}", summary.lines().last().unwrap());
+    }
+  }
+  std::fs::write(dir.join("objects.csv"), objects).unwrap();
+  std::fs::write(dir.join("phases.csv"), phases).unwrap();
+  std::fs::write(dir.join("summary.csv"), summary).unwrap();
 }

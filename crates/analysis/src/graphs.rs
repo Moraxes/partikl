@@ -37,14 +37,14 @@ const JITTER: f64 = 1e-9;
 /// Panikuje, gdy `max_len` nie jest mniejsze niż połowa krótszego boku świata. Dla `max_len <= 0`
 /// grafy są puste.
 pub fn build_graphs(points: &[[f64; 2]], torus: Torus, max_len: f64) -> Graphs {
+  if points.len() < 2 || max_len <= 0.0 {
+    return Graphs::default();
+  }
   let half = 0.5 * torus.size[0].min(torus.size[1]);
   assert!(
     max_len < half,
     "max_len {max_len} nie jest mniejsze niż połowa boku świata {half}"
   );
-  if points.len() < 2 || max_len <= 0.0 {
-    return Graphs::default();
-  }
   let (gabriel, rng) = proximity(points, torus, max_len);
   let mut delaunay = delaunay(points, torus, max_len);
   delaunay.extend_from_slice(&gabriel);

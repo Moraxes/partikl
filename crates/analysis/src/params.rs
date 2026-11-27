@@ -18,6 +18,9 @@ pub struct Params {
   pub min_window_frames: usize,
   /// Wiązanie o stałej odległości: σ_d / ⟨d⟩ najwyżej tyle.
   pub stability_max: f64,
+  /// Bez historii wiązanie o stałej odległości to para bliżej niż to (środek pierścienia
+  /// oddziaływania): bliższe jądra są w silnym oddziaływaniu, dalsze mogą być przypadkowe.
+  pub instant_rigid_max: f64,
   /// Wiązanie ruchowe: zasięg (widzenie), |Δv| poniżej `comoving_tolerance` · średnia |v| przez
   /// co najmniej `comoving_fraction` okna, przy średniej |v| co najmniej `comoving_min_speed`.
   pub comoving_range: f64,
@@ -52,6 +55,7 @@ impl Default for Params {
       window_frames: 10,
       min_window_frames: 4,
       stability_max: 0.1,
+      instant_rigid_max: 30.0,
       comoving_range: 40.0,
       comoving_tolerance: 0.3,
       comoving_fraction: 0.8,
