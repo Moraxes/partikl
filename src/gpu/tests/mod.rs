@@ -21,6 +21,7 @@ mod force_split;
 mod hypotheses;
 mod macro_stats;
 mod observe;
+mod probe;
 mod record;
 mod render;
 mod rules;

@@ -1,0 +1,409 @@
+//! Sonda wykrywania struktur na konkretnej macierzy: zapis historii z GPU do `.cache/probe/` i
+//! obrazy wyników analizy z tej historii (bez GPU, szybkie iteracje nad metodą).
+//!
+//! - `probe_record`: macierz `PROBE_SPEC` (ścieżka `.ron` względem repo; domyślnie najnowszy
+//!   `spec-*.ron`), świat `PROBE_WORLD` (ekran), `PROBE_N` cząstek (100 000), migawki co `window_stride` kroków od
+//!   `PROBE_FROM` (2000) do `PROBE_TO` (4000) do `.cache/probe/<nazwa>.bin`.
+//! - `probe_render`: analiza w krokach `PROBE_AT` (po przecinku; domyślnie co 250 w zapisanym
+//!   zakresie) z historią okna przed nimi; obrazy PNG do `PROBE_OUT` (katalog, wymagany):
+//!   `<krok>.png` (cząstki w strukturach w kolorze struktury, w jądrach bez struktury ciemne, gaz
+//!   szary) i podsumowanie na stderr.
+//!
+//! `gate-run --resource cargo --resource gpu -- cargo test --release --quiet probe_record -- --ignored --nocapture`
+
+use super::macro_stats::{MS_N, env_setup};
+use super::*;
+use crate::observe;
+use partikl_analysis::{Analysis, Frame, History, Params, Snapshot, analyze};
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const MAGIC: &[u8; 8] = b"PRTKPRB1";
+
+fn root() -> &'static Path {
+  Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn spec_path() -> PathBuf {
+  if let Ok(p) = std::env::var("PROBE_SPEC") {
+    return root().join(p);
+  }
+  let mut specs: Vec<PathBuf> = std::fs::read_dir(root())
+    .unwrap()
+    .filter_map(|e| e.ok().map(|e| e.path()))
+    .filter(|p| {
+      p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("spec-") && n.ends_with(".ron"))
+    })
+    .collect();
+  specs.sort();
+  specs.pop().expect("brak spec-*.ron w katalogu repo")
+}
+
+fn cache_path(spec: &Path) -> PathBuf {
+  let name = spec.file_stem().unwrap().to_str().unwrap();
+  root().join(".cache/probe").join(format!("{name}.bin"))
+}
+
+/// Świat `PROBE_WORLD=SZERxWYS` (domyślnie ekran MacBooka 1512×982, jak w aplikacji na pełnym
+/// ekranie: świat = ekran w punktach logicznych).
+fn probe_world() -> Vec2 {
+  let s = std::env::var("PROBE_WORLD").unwrap_or_else(|_| "1512x982".into());
+  let (w, h) = s.split_once('x').expect("PROBE_WORLD: SZERxWYS");
+  Vec2::new(w.parse().unwrap(), h.parse().unwrap())
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+  std::env::var(name).map_or(default, |s| s.parse().expect(name))
+}
+
+/// Zapisana historia: gatunki i migawki (po id).
+pub(super) struct Recording {
+  pub world: [f32; 2],
+  pub types: usize,
+  pub species: Vec<u32>,
+  pub frames: Vec<Frame>,
+}
+
+impl Recording {
+  fn write(&self, path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    out.write_all(MAGIC).unwrap();
+    let n = self.species.len() as u64;
+    for v in [n, self.types as u64, self.frames.len() as u64] {
+      out.write_all(&v.to_le_bytes()).unwrap();
+    }
+    for w in self.world {
+      out.write_all(&w.to_le_bytes()).unwrap();
+    }
+    out.write_all(bytemuck::cast_slice(&self.species)).unwrap();
+    for f in &self.frames {
+      out.write_all(&f.step.to_le_bytes()).unwrap();
+      out.write_all(bytemuck::cast_slice(&f.pos)).unwrap();
+      out.write_all(bytemuck::cast_slice(&f.vel)).unwrap();
+    }
+  }
+
+  pub(super) fn read(path: &Path) -> Recording {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+      .unwrap_or_else(|e| panic!("{}: {e} (najpierw probe_record)", path.display()))
+      .read_to_end(&mut bytes)
+      .unwrap();
+    assert_eq!(&bytes[..8], MAGIC);
+    let mut at = 8;
+    let mut take = |len: usize| {
+      let s = &bytes[at..at + len];
+      at += len;
+      s.to_vec()
+    };
+    let u = |b: Vec<u8>| u64::from_le_bytes(b.try_into().unwrap());
+    let n = u(take(8)) as usize;
+    let types = u(take(8)) as usize;
+    let count = u(take(8)) as usize;
+    let world = [
+      f32::from_le_bytes(take(4).try_into().unwrap()),
+      f32::from_le_bytes(take(4).try_into().unwrap()),
+    ];
+    let species: Vec<u32> = bytemuck::pod_collect_to_vec(&take(4 * n));
+    let frames = (0..count)
+      .map(|_| Frame {
+        step: u(take(8)),
+        pos: bytemuck::pod_collect_to_vec(&take(8 * n)),
+        vel: bytemuck::pod_collect_to_vec(&take(8 * n)),
+      })
+      .collect();
+    Recording {
+      world,
+      types,
+      species,
+      frames,
+    }
+  }
+
+  /// Migawka kroku `step` (wiersze po id) i historia okna `params` przed nią (z nią).
+  pub(super) fn at(&self, step: u64, params: &Params) -> (Snapshot, History) {
+    let k = self
+      .frames
+      .iter()
+      .position(|f| f.step == step)
+      .unwrap_or_else(|| panic!("brak migawki kroku {step}"));
+    let f = &self.frames[k];
+    let snapshot = Snapshot {
+      step,
+      world: self.world,
+      types: self.types,
+      pos: f.pos.clone(),
+      vel: f.vel.clone(),
+      species: self.species.clone(),
+      id: (0..self.species.len() as u32).collect(),
+    };
+    let mut history = History::new(params.window_frames);
+    let first = (k + 1).saturating_sub(params.window_frames);
+    for f in &self.frames[first..=k] {
+      history.push(f.clone());
+    }
+    (snapshot, history)
+  }
+}
+
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, zapisuje do .cache/probe/"]
+fn probe_record() {
+  let path = spec_path();
+  let spec = crate::loading::load_spec(&path).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
+  let types = spec.interactions.len();
+  let (options, spec) = env_setup(spec);
+  let params = Params::default();
+  let from = env_u64("PROBE_FROM", 2000);
+  let to = env_u64("PROBE_TO", 4000);
+  let seed = env_u64("PROBE_SEED", 0);
+  let mut rng = StdRng::seed_from_u64(7000 + seed);
+  let world = probe_world();
+  let n = env_u64("PROBE_N", MS_N as u64) as usize;
+  let particles = initial_particles(n, types, world, &mut rng);
+  let Some(mut harness) = Harness::new(options, spec, particles, world) else {
+    return;
+  };
+  let started = std::time::Instant::now();
+  let mut state = harness.run(from);
+  let mut frames = Vec::new();
+  let mut species = Vec::new();
+  let mut step = from;
+  loop {
+    let snap = observe::snapshot(&state, world, types, step);
+    if species.is_empty() {
+      species = vec![0; snap.len()];
+      for (i, &id) in snap.id.iter().enumerate() {
+        species[id as usize] = snap.species[i];
+      }
+    }
+    frames.push(Frame::from_snapshot(&snap));
+    if step >= to {
+      break;
+    }
+    state = harness.run(params.window_stride);
+    step += params.window_stride;
+  }
+  let rec = Recording {
+    world: world.to_array(),
+    types,
+    species,
+    frames,
+  };
+  let out = cache_path(&path);
+  rec.write(&out);
+  eprintln!(
+    "{}: {} migawek ({:.0} s)",
+    out.display(),
+    rec.frames.len(),
+    started.elapsed().as_secs_f64()
+  );
+}
+
+/// Kolor struktury `s` (złoty kąt odcienia, pełne nasycenie).
+pub(super) fn label_color(s: u32) -> [u8; 3] {
+  let h = (s as f32 * 0.618_034).fract() * 6.0;
+  let x = 1.0 - (h % 2.0 - 1.0).abs();
+  let (r, g, b) = match h as u32 {
+    0 => (1.0, x, 0.0),
+    1 => (x, 1.0, 0.0),
+    2 => (0.0, 1.0, x),
+    3 => (0.0, x, 1.0),
+    4 => (x, 0.0, 1.0),
+    _ => (1.0, 0.0, x),
+  };
+  let c = |v: f32| (55.0 + 200.0 * v) as u8;
+  [c(r), c(g), c(b)]
+}
+
+/// Obraz świata w skali `scale` piksela na jednostkę: kolor cząstki z `color(id)`.
+pub(super) fn render_png(
+  path: &Path,
+  world: [f32; 2],
+  scale: f32,
+  pos: &[[f32; 2]],
+  color: impl Fn(usize) -> Option<[u8; 3]>,
+) {
+  let w = (world[0] * scale) as usize;
+  let h = (world[1] * scale) as usize;
+  let mut img = vec![0u8; w * h * 4];
+  for px in img.chunks_mut(4) {
+    px[3] = 255;
+  }
+  // Najpierw bez koloru specjalnego (tło), potem reszta na wierzchu.
+  for pass in 0..2 {
+    for (id, p) in pos.iter().enumerate() {
+      let Some(c) = color(id) else { continue };
+      let bright = c.iter().any(|&v| v > 120);
+      if (pass == 1) != bright {
+        continue;
+      }
+      let x = ((p[0] / world[0] + 0.5).rem_euclid(1.0) * w as f32) as usize;
+      let y = ((0.5 - p[1] / world[1]).rem_euclid(1.0) * h as f32) as usize;
+      let i = 4 * (y.min(h - 1) * w + x.min(w - 1));
+      img[i..i + 3].copy_from_slice(&c);
+    }
+  }
+  let mut ffmpeg = Command::new("ffmpeg")
+    .args([
+      "-y",
+      "-loglevel",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgba",
+      "-s",
+    ])
+    .arg(format!("{w}x{h}"))
+    .args(["-i", "-", "-frames:v", "1"])
+    .arg(path)
+    .stdin(Stdio::piped())
+    .spawn()
+    .expect("ffmpeg");
+  ffmpeg.stdin.take().unwrap().write_all(&img).unwrap();
+  assert!(ffmpeg.wait().unwrap().success());
+}
+
+pub(super) fn probe_steps(rec: &Recording, params: &Params) -> Vec<u64> {
+  if let Ok(s) = std::env::var("PROBE_AT") {
+    return s.split(',').map(|x| x.trim().parse().unwrap()).collect();
+  }
+  let first = rec.frames[params.window_frames - 1].step;
+  rec
+    .frames
+    .iter()
+    .map(|f| f.step)
+    .filter(|&s| s >= first && s % 250 == 0)
+    .collect()
+}
+
+pub(super) fn summarize(a: &Analysis, n: usize) -> String {
+  let in_cores: usize = a.cores.cores.iter().map(|c| c.members.len()).sum();
+  let in_structures: u32 = a.structures.iter().map(|s| s.particles).sum();
+  let mut big: Vec<String> = a
+    .structures
+    .iter()
+    .take(5)
+    .map(|s| format!("{}j/{}c {:?}", s.cores.len(), s.particles, s.motion_kind))
+    .collect();
+  if a.structures.len() > 5 {
+    big.push("…".into());
+  }
+  format!(
+    "jąder {} ({:.0}% cząstek), struktur {} ({:.0}% cząstek): {}",
+    a.cores.cores.len(),
+    100.0 * in_cores as f64 / n as f64,
+    a.structures.len(),
+    100.0 * f64::from(in_structures) / n as f64,
+    big.join(", ")
+  )
+}
+
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, czyta .cache/probe/"]
+fn probe_render() {
+  let out = PathBuf::from(std::env::var("PROBE_OUT").expect("PROBE_OUT: katalog wyniku"));
+  std::fs::create_dir_all(&out).unwrap();
+  let rec = Recording::read(&cache_path(&spec_path()));
+  let params = Params::default();
+  let scale: f32 = std::env::var("PROBE_SCALE").map_or(0.5, |s| s.parse().unwrap());
+  for step in probe_steps(&rec, &params) {
+    let (snapshot, history) = rec.at(step, &params);
+    let a = analyze(&snapshot, &history, &params);
+    eprintln!("{step}: {}", summarize(&a, snapshot.len()));
+    render_png(
+      &out.join(format!("{step}.png")),
+      rec.world,
+      scale,
+      &snapshot.pos,
+      |id| {
+        let core = a.cores.labels[id];
+        let s = a.particle_structure(id as u32);
+        Some(if s != partikl_analysis::NONE {
+          label_color(s)
+        } else if core != partikl_analysis::NONE {
+          [70, 70, 110]
+        } else {
+          [45, 45, 45]
+        })
+      },
+    );
+    render_png(
+      &out.join(format!("{step}-species.png")),
+      rec.world,
+      scale,
+      &snapshot.pos,
+      |id| Some(label_color(1000 + rec.species[id] * 7)),
+    );
+  }
+}
+
+/// Przegląd dużych jąder: ile z nich należy do struktury, ich wiązania i czy stan w historii jest
+/// określony (większość członków razem).
+#[test]
+#[ignore = "sonda: uruchamiana ręcznie, czyta .cache/probe/"]
+fn probe_big_cores() {
+  let rec = Recording::read(&cache_path(&spec_path()));
+  let params = Params::default();
+  let min: usize = std::env::var("PROBE_BIG").map_or(300, |s| s.parse().unwrap());
+  for step in probe_steps(&rec, &params) {
+    let (snapshot, history) = rec.at(step, &params);
+    let a = analyze(&snapshot, &history, &params);
+    let mut line = Vec::new();
+    for (c, core) in a.cores.cores.iter().enumerate() {
+      if core.members.len() < min {
+        continue;
+      }
+      let class = a.classes[c];
+      let edges: Vec<&partikl_analysis::Bond> = a
+        .bonds
+        .iter()
+        .filter(|b| b.edge.a as usize == c || b.edge.b as usize == c)
+        .collect();
+      let bonded = edges.iter().filter(|b| b.bonded()).count();
+      let nohist = edges.iter().filter(|b| b.stability.is_none()).count();
+      // Jak w `bonds::state_in_frame`: ilu obecnych członków było w najstarszej migawce okna
+      // bliżej niż 2·max(r, eps) od mediany ich położeń.
+      let first = history.frames().next().unwrap();
+      let torus = snapshot.torus();
+      let reach = 2.0 * core.radius.max(params.eps);
+      let p0 = first.pos[core.members[0] as usize].map(f64::from);
+      let deltas: Vec<[f64; 2]> = core
+        .members
+        .iter()
+        .map(|&id| torus.delta(p0, first.pos[id as usize].map(f64::from)))
+        .collect();
+      let median: [f64; 2] = std::array::from_fn(|k| {
+        let mut axis: Vec<f64> = deltas.iter().map(|d| d[k]).collect();
+        let mid = axis.len() / 2;
+        *axis.select_nth_unstable_by(mid, f64::total_cmp).1
+      });
+      let kept = deltas
+        .iter()
+        .filter(|d| (d[0] - median[0]).hypot(d[1] - median[1]) <= reach)
+        .count();
+      let kept40 = deltas
+        .iter()
+        .filter(|d| (d[0] - median[0]).hypot(d[1] - median[1]) <= 40.0)
+        .count();
+      line.push(format!(
+        "{}c r{:.0} |v|{:.0} {:?} kraw {}/{} bez hist {} razem {:.0}% (w 40: {:.0}%)",
+        core.members.len(),
+        core.radius,
+        core.vel[0].hypot(core.vel[1]),
+        class,
+        bonded,
+        edges.len(),
+        nohist,
+        100.0 * kept as f64 / core.members.len() as f64,
+        100.0 * kept40 as f64 / core.members.len() as f64
+      ));
+    }
+    eprintln!("{step}:\n  {}", line.join("\n  "));
+  }
+}

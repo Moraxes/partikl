@@ -1,7 +1,11 @@
 //! Graf struktur nad cząstkami (klawisz G): `Mesh2d` z kolorami wierzchołków i `ColorMaterial`.
 //! Krawędzie to cienkie prostokąty (kolor to typ wiązania, przezroczystość to stabilność), węzły to
 //! wielokąty o polu proporcjonalnym do liczby cząstek jądra, w kolorze gatunku dominującego.
-//! Siatka jest przebudowywana przy zmianie wyniku analizy, trybu grafu albo palety.
+//! W widoku struktury (zoom) węzły to ciemne okręgi obrysowujące jądra (jak obrys wybranego jądra,
+//! tylko ciemniejszy), widoczne także przy wyłączonym grafie; grubość stała w pikselach ekranu.
+//! Siatka jest przebudowywana przy zmianie wyniku analizy, trybu grafu, palety, wejściu do widoku
+//! struktury i wyjściu z niego oraz (w widoku struktury) przy zmianie skali kamery o więcej niż
+//! `RESCALE`.
 
 use std::collections::HashMap;
 
@@ -12,6 +16,10 @@ use bevy::prelude::*;
 use bevy::sprite_render::{AlphaMode2d, ColorMaterial, MeshMaterial2d};
 use partikl_analysis::{Analysis, Bond, Edge, Torus};
 
+use super::MainCamera;
+use super::card::OUTLINE_PIXELS;
+use super::element::core_radius;
+use super::view::StructureView;
 use crate::gpu::Palette;
 use crate::observe::Observed;
 
@@ -23,6 +31,11 @@ pub const NODE_RADIUS_PER_SQRT: f32 = 0.8;
 pub const NODE_SIDES: usize = 12;
 /// Liczba boków pierścienia obrysu.
 pub const RING_SIDES: usize = 40;
+/// Kolor okręgu jądra w widoku struktury (wybrane jądro ma biały obrys w warstwie obrysu).
+pub const CORE_RING_COLOR: LinearRgba = LinearRgba::new(1.0, 1.0, 1.0, 0.3);
+/// Względna zmiana skali kamery, od której okręgi jąder są przebudowywane (grubość w pikselach
+/// rozjeżdża się najwyżej o tyle).
+const RESCALE: f32 = 1.15;
 /// Wysokość warstwy grafu: nad cząstkami (z = 0).
 pub const GRAPH_Z: f32 = 10.0;
 /// Stabilność (σ_d / ⟨d⟩), od której krawędź jest najbardziej przezroczysta.
@@ -121,11 +134,23 @@ impl Geometry {
 
   /// Pierścień o promieniu wewnętrznym `radius` i grubości `width` (wielokąt `RING_SIDES` boków).
   pub(super) fn ring(&mut self, center: Vec2, radius: f32, width: f32, color: LinearRgba) {
+    self.ring_with_sides(center, radius, width, color, RING_SIDES);
+  }
+
+  /// Pierścień jak `ring`, wielokąt o `sides` bokach.
+  fn ring_with_sides(
+    &mut self,
+    center: Vec2,
+    radius: f32,
+    width: f32,
+    color: LinearRgba,
+    sides: usize,
+  ) {
     let at = |k: usize, r: f32| {
-      let angle = std::f32::consts::TAU * k as f32 / RING_SIDES as f32;
+      let angle = std::f32::consts::TAU * k as f32 / sides as f32;
       center + Vec2::new(angle.cos(), angle.sin()) * r
     };
-    for k in 0..RING_SIDES {
+    for k in 0..sides {
       self.quad(
         [
           at(k, radius),
@@ -220,13 +245,19 @@ fn add_edge(
 
 /// Siatka grafu dla wyniku analizy i trybu; `species_colors` to kolory gatunków (puste: neutralne).
 /// Węzły (jądra) leżą pod krawędziami w kolejności rysowania wierzchołków, ale z jedną warstwą z.
+/// `zoom` (rozmiar piksela ekranu w jednostkach świata, tylko w widoku struktury): węzły to
+/// okręgi obrysowujące jądra, rysowane także przy wyłączonym grafie.
 pub fn build_geometry(
   analysis: &Analysis,
   world: [f32; 2],
   mode: GraphMode,
   species_colors: &[LinearRgba],
+  zoom: Option<f32>,
 ) -> Geometry {
   let mut geometry = Geometry::default();
+  if let Some(per_pixel) = zoom {
+    add_core_rings(&mut geometry, analysis, per_pixel);
+  }
   if mode == GraphMode::Off {
     return geometry;
   }
@@ -258,6 +289,9 @@ pub fn build_geometry(
     }
     GraphMode::Off => {}
   }
+  if zoom.is_some() {
+    return geometry;
+  }
   for core in &analysis.cores.cores {
     let color = species_colors
       .get(core.dominant_species() as usize)
@@ -272,6 +306,29 @@ pub fn build_geometry(
     );
   }
   geometry
+}
+
+/// Okręgi obrysowujące jądra: promień i grubość jak obrys wybranego jądra (`card`), liczba boków
+/// rośnie z promieniem na ekranie (małe jądra tanio, duże gładko).
+fn add_core_rings(geometry: &mut Geometry, analysis: &Analysis, per_pixel: f32) {
+  let width = OUTLINE_PIXELS * per_pixel;
+  for core in &analysis.cores.cores {
+    let radius = core_radius(core) + width;
+    let sides = ((radius / per_pixel) as usize / 2).clamp(12, RING_SIDES);
+    geometry.ring_with_sides(
+      Vec2::new(core.center[0] as f32, core.center[1] as f32),
+      radius,
+      width,
+      CORE_RING_COLOR,
+      sides,
+    );
+  }
+}
+
+/// Czy okręgi zbudowane przy skali `built` trzeba przebudować przy skali `now`.
+pub fn needs_rescale(built: f32, now: f32) -> bool {
+  let ratio = now / built;
+  !(1.0 / RESCALE..=RESCALE).contains(&ratio)
 }
 
 fn spawn_graph(
@@ -293,18 +350,36 @@ fn spawn_graph(
   ));
 }
 
-/// Przebudowuje siatkę przy zmianie wyniku, trybu grafu albo (przy włączonym grafie) palety.
+/// Przebudowuje siatkę przy zmianie wyniku, trybu grafu, (przy włączonym grafie) palety, wejściu
+/// do widoku struktury i wyjściu z niego oraz przy zmianie skali w widoku struktury.
+#[allow(clippy::too_many_arguments)]
 fn rebuild_graph(
   mode: Res<GraphMode>,
   observed: Res<Observed>,
   palette: Option<Res<Palette>>,
+  structure_view: Option<Res<StructureView>>,
+  camera: Query<&Projection, With<MainCamera>>,
   mut meshes: ResMut<Assets<Mesh>>,
   mut view: Query<(&Mesh2d, &mut Visibility), With<GraphView>>,
+  mut built_zoom: Local<Option<f32>>,
 ) {
+  let per_pixel = match camera.single() {
+    Ok(Projection::Orthographic(p)) => p.scale,
+    _ => 1.0,
+  };
+  let zoom = structure_view
+    .is_some_and(|v| v.active())
+    .then_some(per_pixel);
+  let zoom_changed = match (*built_zoom, zoom) {
+    (None, None) => false,
+    (Some(built), Some(now)) => needs_rescale(built, now),
+    _ => true,
+  };
   let palette_changed = *mode != GraphMode::Off && palette.as_ref().is_some_and(|p| p.is_changed());
-  if !(observed.is_changed() || mode.is_changed() || palette_changed) {
+  if !(observed.is_changed() || mode.is_changed() || palette_changed || zoom_changed) {
     return;
   }
+  *built_zoom = zoom;
   let Ok((mesh, mut visibility)) = view.single_mut() else {
     return;
   };
@@ -312,7 +387,7 @@ fn rebuild_graph(
     .map(|p| (0..p.len()).filter_map(|i| p.color(i)).collect())
     .unwrap_or_default();
   let geometry = match &observed.0 {
-    Some(o) => build_geometry(&o.analysis, o.snapshot.world, *mode, &colors),
+    Some(o) => build_geometry(&o.analysis, o.snapshot.world, *mode, &colors, zoom),
     None => Geometry::default(),
   };
   *visibility = if geometry.is_empty() {

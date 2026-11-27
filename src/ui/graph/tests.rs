@@ -54,7 +54,7 @@ fn geometry_has_content_with_result_and_none_when_off() {
   let observation = observation(synth::chain());
   let world = observation.snapshot.world;
   for mode in [GraphMode::Skeleton, GraphMode::Bonds] {
-    let geometry = build_geometry(&observation.analysis, world, mode, &[]);
+    let geometry = build_geometry(&observation.analysis, world, mode, &[], None);
     assert!(!geometry.is_empty(), "{mode:?}");
     assert_eq!(geometry.positions.len(), geometry.colors.len());
     assert!(
@@ -64,15 +64,15 @@ fn geometry_has_content_with_result_and_none_when_off() {
         .all(|&i| (i as usize) < geometry.positions.len())
     );
   }
-  assert!(build_geometry(&observation.analysis, world, GraphMode::Off, &[]).is_empty());
-  assert!(build_geometry(&Analysis::default(), world, GraphMode::Skeleton, &[]).is_empty());
+  assert!(build_geometry(&observation.analysis, world, GraphMode::Off, &[], None).is_empty());
+  assert!(build_geometry(&Analysis::default(), world, GraphMode::Skeleton, &[], None).is_empty());
 }
 
 #[test]
 fn seam_edge_is_drawn_in_two_pieces() {
   let world = [100.0, 100.0];
-  let plain = build_geometry(&two_cores([0, 0]), world, GraphMode::Bonds, &[]);
-  let seam = build_geometry(&two_cores([1, 0]), world, GraphMode::Bonds, &[]);
+  let plain = build_geometry(&two_cores([0, 0]), world, GraphMode::Bonds, &[], None);
+  let seam = build_geometry(&two_cores([1, 0]), world, GraphMode::Bonds, &[], None);
   // Jeden prostokąt więcej (4 wierzchołki).
   assert_eq!(seam.positions.len(), plain.positions.len() + 4);
 }
@@ -87,8 +87,8 @@ fn skeleton_includes_edges_without_bond() {
     ..Edge::default()
   }];
   let world = [100.0, 100.0];
-  let skeleton = build_geometry(&analysis, world, GraphMode::Skeleton, &[]);
-  let bonds = build_geometry(&analysis, world, GraphMode::Bonds, &[]);
+  let skeleton = build_geometry(&analysis, world, GraphMode::Skeleton, &[], None);
+  let bonds = build_geometry(&analysis, world, GraphMode::Bonds, &[], None);
   assert!(skeleton.positions.len() > bonds.positions.len());
 }
 
@@ -149,4 +149,39 @@ fn graph_mesh_follows_result_and_mode() {
   app.world_mut().resource_mut::<Observed>().0 = None;
   app.update();
   assert_eq!(graph_vertices(&mut app).0, 0);
+}
+
+#[test]
+fn zoom_draws_core_rings_instead_of_discs_even_when_graph_off() {
+  let observation = observation(synth::chain());
+  let analysis = &observation.analysis;
+  let world = observation.snapshot.world;
+  let cores = analysis.cores.cores.len();
+  assert!(cores > 0);
+  let off = build_geometry(analysis, world, GraphMode::Off, &[], Some(0.5));
+  // Same okręgi: każdy to pierścień z czworokątów, bez wachlarza środka dysku.
+  assert!(!off.is_empty());
+  assert_eq!(off.positions.len() % 4, 0);
+  assert!(
+    off
+      .colors
+      .iter()
+      .all(|c| *c == CORE_RING_COLOR.to_f32_array())
+  );
+  let plain = build_geometry(analysis, world, GraphMode::Skeleton, &[], None);
+  let zoomed = build_geometry(analysis, world, GraphMode::Skeleton, &[], Some(0.5));
+  let discs = cores * (NODE_SIDES + 1);
+  assert_eq!(
+    zoomed.positions.len() - off.positions.len(),
+    plain.positions.len() - discs,
+    "w zoomie krawędzie te same, dyski zastąpione okręgami"
+  );
+}
+
+#[test]
+fn core_rings_rebuild_only_after_noticeable_rescale() {
+  assert!(!needs_rescale(1.0, 1.05));
+  assert!(!needs_rescale(1.0, 0.95));
+  assert!(needs_rescale(1.0, 1.3));
+  assert!(needs_rescale(1.0, 0.7));
 }
