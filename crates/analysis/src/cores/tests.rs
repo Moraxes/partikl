@@ -557,3 +557,40 @@ fn performance_large_n() {
     }
   }
 }
+
+/// Dwie gęste chmury w tym samym miejscu lecące w przeciwne strony: bez prędkości w metryce jedno
+/// jądro, z prędkością dwa (każde jednego kierunku). Wirująca kropla zostaje jednym jądrem.
+#[test]
+fn velocity_metric_splits_crossing_streams_but_keeps_vortex() {
+  let mut rng = StdRng::seed_from_u64(77);
+  let world = [300.0, 300.0];
+  let mut points = disc(&mut rng, [0.0, 0.0], 4.0, 200);
+  points.extend(disc(&mut rng, [0.0, 0.0], 4.0, 200));
+  let mut s = snapshot_of(world, &points);
+  for (i, v) in s.vel.iter_mut().enumerate() {
+    *v = if i < 200 { [50.0, 0.0] } else { [-50.0, 0.0] };
+  }
+  assert_eq!(find_cores(&s, &params(2.0, 8)).cores.len(), 1);
+  let with_velocity = Params {
+    velocity_tau: 0.05,
+    ..params(2.0, 8)
+  };
+  let split = find_cores(&s, &with_velocity);
+  assert_eq!(split.cores.len(), 2);
+  for core in &split.cores {
+    let right = core.members.iter().filter(|&&id| id < 200).count();
+    assert!(
+      right == 0 || right == core.members.len(),
+      "kierunki pomieszane"
+    );
+  }
+
+  // Wir: v = ω × r, ω = 5 rad/s; sąsiedzi w eps różnią się o ω·eps = 10 j/s, τ·10 = 0,5 < eps.
+  let points = disc(&mut rng, [50.0, 50.0], 6.0, 400);
+  let mut s = snapshot_of(world, &points);
+  for (v, p) in s.vel.iter_mut().zip(&points) {
+    let (x, y) = (p[0] - 50.0, p[1] - 50.0);
+    *v = [(-5.0 * y) as f32, (5.0 * x) as f32];
+  }
+  assert_eq!(find_cores(&s, &with_velocity).cores.len(), 1);
+}

@@ -102,7 +102,11 @@ impl Analysis {
 ///    trywialne.
 pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analysis {
   let torus = snapshot.torus();
-  let cores = find_cores(snapshot, params);
+  let cores = if params.velocity_tau > 0.0 {
+    find_cores(&window_mean_velocity(snapshot, history, params), params)
+  } else {
+    find_cores(snapshot, params)
+  };
   let persistence = crate::persistence::particle_persistence(snapshot, history, &cores, params);
   let n = cores.cores.len();
   let centers: Vec<[f64; 2]> = cores.cores.iter().map(|c| c.center).collect();
@@ -235,6 +239,31 @@ pub fn analyze(snapshot: &Snapshot, history: &History, params: &Params) -> Analy
     has_history,
     persistence,
   }
+}
+
+/// Migawka z prędkościami uśrednionymi po migawkach okna historii (ze sobą); bez historii kopia.
+fn window_mean_velocity(snapshot: &Snapshot, history: &History, params: &Params) -> Snapshot {
+  let span = (params.window_frames.max(1) as u64 - 1) * params.window_stride;
+  let frames: Vec<&crate::snapshot::Frame> = history
+    .frames()
+    .filter(|f| {
+      f.step < snapshot.step && f.step + span >= snapshot.step && f.pos.len() == snapshot.len()
+    })
+    .collect();
+  let mut out = snapshot.clone();
+  if frames.is_empty() {
+    return out;
+  }
+  let k = (frames.len() + 1) as f32;
+  for (i, &id) in snapshot.id.iter().enumerate() {
+    let mut v = snapshot.vel[i];
+    for f in &frames {
+      let u = f.vel[id as usize];
+      v = [v[0] + u[0], v[1] + u[1]];
+    }
+    out.vel[i] = [v[0] / k, v[1] / k];
+  }
+  out
 }
 
 /// Składowe (co najmniej dwa jądra) grafu na jądrach z `mask` po krawędziach o obu końcach w `mask`.

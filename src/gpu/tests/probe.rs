@@ -7,7 +7,7 @@
 //! - `probe_render`: analiza w krokach `PROBE_AT` (po przecinku; domyślnie co 250 w zapisanym
 //!   zakresie) z historią okna przed nimi; obrazy PNG do `PROBE_OUT` (katalog, wymagany):
 //!   `<krok>.png` (cząstki w strukturach w kolorze struktury, w jądrach bez struktury ciemne, gaz
-//!   szary) i podsumowanie na stderr.
+//!   szary) i podsumowanie na stderr. Progi analizy jak w `structures` (`STRUCT_ANALYSIS`).
 //!
 //! `gate-run --resource cargo --resource gpu -- cargo test --release --quiet probe_record -- --ignored --nocapture`
 
@@ -310,7 +310,7 @@ fn probe_render() {
   let out = PathBuf::from(std::env::var("PROBE_OUT").expect("PROBE_OUT: katalog wyniku"));
   std::fs::create_dir_all(&out).unwrap();
   let rec = Recording::read(&cache_path(&spec_path()));
-  let params = Params::default();
+  let params = super::structures::analysis_params();
   let scale: f32 = std::env::var("PROBE_SCALE").map_or(0.5, |s| s.parse().unwrap());
   for step in probe_steps(&rec, &params) {
     let (snapshot, history) = rec.at(step, &params);
@@ -521,7 +521,7 @@ fn probe_persistence() {
   let out = PathBuf::from(std::env::var("PROBE_OUT").expect("PROBE_OUT: katalog wyniku"));
   std::fs::create_dir_all(&out).unwrap();
   let rec = Recording::read(&cache_path(&spec_path()));
-  let params = Params::default();
+  let params = super::structures::analysis_params();
   let scale: f32 = std::env::var("PROBE_SCALE").map_or(1.0, |s| s.parse().unwrap());
   for step in probe_steps(&rec, &params) {
     let (snapshot, history) = rec.at(step, &params);

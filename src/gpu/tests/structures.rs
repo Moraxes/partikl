@@ -10,7 +10,7 @@
 //!   `STRUCT_WORLD_Y` mnożniki boków świata (1), `STRUCT_NO_SAMPLING=1` bez próbkowania sąsiadów.
 //! - Wrażliwość na progi analizy: `STRUCT_ANALYSIS=eps=7.5,min_pts=12,…` (pola `Params`: eps,
 //!   min_pts, edge_range, window_stride, stability_max, instant_rigid_max, comoving_tolerance,
-//!   psi_min, orientation_deg).
+//!   psi_min, orientation_deg, velocity_tau, trivial_min_particles, trivial_persistence).
 //!
 //! Zmienne jak w `macro_stats` (`MACRO_RUNS`, `MACRO_OPTIONS`, `MACRO_PARAMS`), `STRUCT_STEPS`
 //! (domyślnie 3000 w przeglądzie, 4000 w pomiarze).
@@ -148,7 +148,7 @@ impl Variant {
 }
 
 /// Progi analizy z `STRUCT_ANALYSIS` (nadpisania domyślnych).
-fn analysis_params() -> Params {
+pub(super) fn analysis_params() -> Params {
   let mut p = Params::default();
   for pair in super::macro_stats::env_list("STRUCT_ANALYSIS") {
     let (name, value) = pair
@@ -165,6 +165,9 @@ fn analysis_params() -> Params {
       "comoving_tolerance" => p.comoving_tolerance = x,
       "psi_min" => p.psi_min = x,
       "orientation_deg" => p.orientation_tolerance = x.to_radians(),
+      "velocity_tau" => p.velocity_tau = x,
+      "trivial_min_particles" => p.trivial_min_particles = x as usize,
+      "trivial_persistence" => p.trivial_persistence = x,
       other => panic!("STRUCT_ANALYSIS: nieznany próg `{other}`"),
     }
   }

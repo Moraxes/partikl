@@ -92,10 +92,12 @@ impl Cell {
   }
 }
 
-/// Wpis do sortowania: komórka w wierszu siatki, id i wiersz migawki.
+/// Wpis do sortowania: komórka w wierszu siatki, przegródka prędkości (0 bez prędkości w
+/// metryce), id i wiersz migawki.
 #[derive(Clone, Copy, Debug, Default)]
 struct Entry {
   x: u32,
+  v: u64,
   id: u32,
   row: u32,
 }
@@ -113,6 +115,9 @@ struct Cells {
   pos: Vec<[f64; 2]>,
   id: Vec<u32>,
   row: Vec<u32>,
+  /// Prędkości razy `velocity_tau` (jednostki długości) w kolejności komórek; puste, gdy metryka
+  /// jest samym położeniem.
+  vel: Vec<[f64; 2]>,
 }
 
 /// Zakresy (włącznie) komórek `center ± reach` na osi o `n` komórkach, każda najwyżej raz.
@@ -152,7 +157,8 @@ fn sort_rows(entries: &mut [Entry], starts: &[u32]) {
       let starts = &starts[first..=y];
       scope.spawn(move || {
         for w in starts.windows(2) {
-          group[w[0] as usize - base..w[1] as usize - base].sort_unstable_by_key(|e| (e.x, e.id));
+          group[w[0] as usize - base..w[1] as usize - base]
+            .sort_unstable_by_key(|e| (e.x, e.v, e.id));
         }
       });
     }
@@ -160,10 +166,23 @@ fn sort_rows(entries: &mut [Entry], starts: &[u32]) {
 }
 
 impl Cells {
-  /// `wrapped[row]`: zawinięta pozycja wiersza migawki.
-  fn new(torus: Torus, wrapped: &[[f64; 2]], ids: &[u32], eps: f64) -> Cells {
-    // Bok tuż poniżej eps/√2: przekątna komórki jest mniejsza niż eps.
-    let side = eps * std::f64::consts::FRAC_1_SQRT_2 * (1.0 - MARGIN);
+  /// `wrapped[row]`: zawinięta pozycja wiersza migawki; `scaled_vel[row]`: prędkość razy
+  /// `velocity_tau` (puste: metryka bez prędkości).
+  fn new(
+    torus: Torus,
+    wrapped: &[[f64; 2]],
+    scaled_vel: &[[f64; 2]],
+    ids: &[u32],
+    eps: f64,
+  ) -> Cells {
+    // Bok tuż poniżej eps/√2: przekątna komórki jest mniejsza niż eps. Z prędkością w metryce
+    // komórka to kostka 4D (położenie i przeskalowana prędkość) o boku eps/2: jej przekątna też
+    // jest mniejsza niż eps, więc cząstki jednej komórki są sąsiadami.
+    let side = if scaled_vel.is_empty() {
+      eps * std::f64::consts::FRAC_1_SQRT_2 * (1.0 - MARGIN)
+    } else {
+      0.5 * eps * (1.0 - MARGIN)
+    };
     let dims: [usize; 2] = std::array::from_fn(|k| {
       let n = (torus.size[k] / side).ceil().max(1.0);
       assert!(
@@ -200,8 +219,13 @@ impl Cells {
     for (row, (cell, &id)) in place.iter().zip(ids).enumerate() {
       if let Some([x, y]) = *cell {
         let slot = &mut next[y as usize];
+        let v = scaled_vel.get(row).map_or(0, |u| {
+          let bin = |c: f64| ((c / side).floor() as i64).clamp(-(1 << 30), 1 << 30) as i32 as u32;
+          (u64::from(bin(u[0])) << 32) | u64::from(bin(u[1]))
+        });
         entries[*slot as usize] = Entry {
           x,
+          v,
           id,
           row: row as u32,
         };
@@ -216,7 +240,7 @@ impl Cells {
     for y in 0..dims[1] {
       row_start.push(cells.len() as u32);
       let mut at = starts[y] as usize;
-      for run in entries[at..starts[y + 1] as usize].chunk_by(|a, b| a.x == b.x) {
+      for run in entries[at..starts[y + 1] as usize].chunk_by(|a, b| a.x == b.x && a.v == b.v) {
         cells.push(Cell {
           x: run[0].x,
           y: y as u32,
@@ -239,8 +263,30 @@ impl Cells {
       row_start,
       id: entries.iter().map(|e| e.id).collect(),
       row: entries.iter().map(|e| e.row).collect(),
+      vel: if scaled_vel.is_empty() {
+        Vec::new()
+      } else {
+        entries.iter().map(|e| scaled_vel[e.row as usize]).collect()
+      },
       pos,
     }
+  }
+
+  /// Czy metryka uwzględnia prędkość (wtedy skróty po prostokątach komórek nie obowiązują: bliskie
+  /// położenia nie gwarantują sąsiedztwa).
+  fn with_velocity(&self) -> bool {
+    !self.vel.is_empty()
+  }
+
+  /// Kwadrat odległości cząstek `i` i `j` (kolejność komórek): położenie po torusie plus
+  /// różnica przeskalowanych prędkości.
+  fn dist2(&self, i: usize, j: usize) -> f64 {
+    let d = self.torus.dist2(self.pos[i], self.pos[j]);
+    if self.vel.is_empty() {
+      return d;
+    }
+    let (a, b) = (self.vel[i], self.vel[j]);
+    d + (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
   }
 
   /// Zajęte komórki w zasięgu komórki `c` (razem z nią) o indeksach co najmniej `from`.
@@ -272,6 +318,27 @@ impl Cells {
 
   /// Czy cząstka `i` komórki `c` ma w promieniu `eps` co najmniej `min_pts` cząstek.
   fn is_core(&self, c: usize, i: usize, near: &[usize], eps2: f64, min_pts: usize) -> bool {
+    if self.with_velocity() {
+      // Cała własna komórka (kostka 4D) leży w zasięgu.
+      let mut count = self.cells[c].len as usize;
+      for &d in near {
+        if count >= min_pts {
+          return true;
+        }
+        if d == c {
+          continue;
+        }
+        for j in self.cells[d].points() {
+          if self.dist2(i, j) <= eps2 {
+            count += 1;
+            if count >= min_pts {
+              return true;
+            }
+          }
+        }
+      }
+      return count >= min_pts;
+    }
     let p = self.pos[i];
     // Cała własna komórka leży w zasięgu.
     let mut count = self.cells[c].len as usize;
@@ -332,6 +399,9 @@ impl Cells {
           self.pos.swap(front, i);
           self.id.swap(front, i);
           self.row.swap(front, i);
+          if !self.vel.is_empty() {
+            self.vel.swap(front, i);
+          }
           front += 1;
         }
       }
@@ -361,7 +431,13 @@ impl Cells {
             continue;
           }
           let (pa, pb) = (&self.pos[a.core_points()], &self.pos[b.core_points()]);
-          let pair = if hi <= eps2 * (1.0 - MARGIN) {
+          let pair = if self.with_velocity() {
+            a.core_points().find_map(|i| {
+              b.core_points()
+                .find(|&j| self.dist2(i, j) <= eps2)
+                .map(|j| (self.pos[i], self.pos[j]))
+            })
+          } else if hi <= eps2 * (1.0 - MARGIN) {
             Some((pa[0], pb[0]))
           } else if pa.len() * pb.len() <= BRUTE_PAIRS {
             brute_pair(self.torus, pa, pb, eps2)
@@ -404,7 +480,7 @@ impl Cells {
               continue;
             }
             for j in other.core_points() {
-              let d2 = self.torus.dist2(p, self.pos[j]);
+              let d2 = self.dist2(i, j);
               if d2 <= eps2 && best.is_none_or(|b| (d2, self.id[j]) < (b.0, b.1)) {
                 best = Some((d2, self.id[j], d, j));
               }
@@ -564,7 +640,21 @@ pub fn find_cores(snapshot: &Snapshot, params: &Params) -> CoreSet {
   let eps2 = eps * eps;
 
   let wrapped: Vec<[f64; 2]> = par_map(n, |row| torus.wrap(snapshot.pos_f64(row)));
-  let mut grid = Cells::new(torus, &wrapped, &snapshot.id, eps);
+  let tau = params.velocity_tau;
+  let scaled_vel: Vec<[f64; 2]> = if tau > 0.0 {
+    par_map(n, |row| {
+      let v = snapshot.vel_f64(row);
+      let v = if v[0].is_finite() && v[1].is_finite() {
+        v
+      } else {
+        [0.0; 2]
+      };
+      [v[0] * tau, v[1] * tau]
+    })
+  } else {
+    Vec::new()
+  };
+  let mut grid = Cells::new(torus, &wrapped, &scaled_vel, &snapshot.id, eps);
   grid.mark_cores(eps2, params.min_pts);
 
   let mut uf = UnionFind::new(grid.cells.len());

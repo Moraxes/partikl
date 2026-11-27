@@ -7,6 +7,11 @@ pub struct Params {
   pub eps: f64,
   /// DBSCAN: ile cząstek w promieniu `eps` (razem z samą cząstką) czyni ją rdzeniową.
   pub min_pts: usize,
+  /// DBSCAN z prędkością: sąsiedzi to pary z |Δx|² + (τ·|Δv|)² ≤ eps² (τ w sekundach; 0 wyłącza).
+  /// Prędkość to średnia z migawek okna historii (bez historii chwilowa). Rozdziela strumienie
+  /// mijające się w tym samym miejscu; sąsiedzi w wirze mają małe Δv (ω·odległość), więc wiry
+  /// zostają w całości.
+  pub velocity_tau: f64,
   /// Zasięg krawędzi grafów jąder (40 plus promienie jąder).
   pub edge_range: f64,
   /// Krok czasowy symulacji (s): przelicza kroki migawek na sekundy.
@@ -53,6 +58,7 @@ impl Default for Params {
     Params {
       eps: 5.0,
       min_pts: 8,
+      velocity_tau: 0.0,
       edge_range: 45.0,
       dt: 0.01,
       window_stride: 25,
