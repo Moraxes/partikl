@@ -178,10 +178,10 @@ fn spawn_card(mut commands: Commands, font: Option<Res<HudFont>>) {
         position_type: PositionType::Absolute,
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(6.0),
-        padding: UiRect::all(Val::Px(8.0)),
+        padding: UiRect::all(Val::Px(super::HUD_PADDING)),
         ..default()
       },
-      BackgroundColor(Color::BLACK.with_alpha(0.6)),
+      BackgroundColor(super::HUD_BACKGROUND),
       Visibility::Hidden,
     ))
     .with_children(|card| {
@@ -193,7 +193,8 @@ fn spawn_card(mut commands: Commands, font: Option<Res<HudFont>>) {
           font_size: FontSize::Px(13.0),
           ..default()
         },
-        TextColor(Color::WHITE.with_alpha(0.8)),
+        TextColor(super::HUD_TEXT),
+        super::hud_shadow(),
       ));
       card.spawn((
         CardBar,
@@ -212,7 +213,7 @@ fn spawn_card(mut commands: Commands, font: Option<Res<HudFont>>) {
       height: Val::Px(1.0),
       ..default()
     },
-    BackgroundColor(Color::WHITE.with_alpha(0.45)),
+    BackgroundColor(Color::WHITE.with_alpha(0.7)),
     Visibility::Hidden,
   ));
 }

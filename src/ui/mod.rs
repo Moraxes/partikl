@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use bevy::app::AppExit;
-use bevy::color::palettes::css::WHITE;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
@@ -61,6 +60,23 @@ pub struct MainCamera {
 #[derive(Component)]
 pub struct Hud;
 
+/// Tło okienek HUD, panelu i kart: ciemne, półprzezroczyste, bez krawędzi.
+pub const HUD_BACKGROUND: Color = Color::srgba(0.0, 0.0, 0.0, 0.72);
+/// Wewnętrzny margines okienek HUD (piksele).
+pub const HUD_PADDING: f32 = 8.0;
+/// Kolor tekstu HUD (prawie biały) i tekstu drugorzędnego (legenda).
+pub const HUD_TEXT: Color = Color::srgba(1.0, 1.0, 1.0, 0.92);
+pub const HUD_TEXT_DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.75);
+
+/// Czarny cień tekstu (1 px w dół i w prawo): odcina litery od jasnych cząstek prześwitujących przez
+/// tło.
+pub fn hud_shadow() -> TextShadow {
+  TextShadow {
+    offset: Vec2::splat(1.0),
+    color: Color::BLACK,
+  }
+}
+
 /// Font napisów, wbudowany w binarkę (bez katalogu `assets` obok pliku wykonywalnego).
 const HUD_FONT: &[u8] = include_bytes!("../../assets/FiraMono-Regular.ttf");
 
@@ -75,14 +91,17 @@ pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
       font_size: FontSize::Px(13.0),
       ..Default::default()
     },
-    TextColor(WHITE.with_alpha(0.4).into()),
+    TextColor(HUD_TEXT),
+    hud_shadow(),
     TextLayout::justify(Justify::Right),
     Node {
       position_type: PositionType::Absolute,
       right: Val::Px(12.0),
       bottom: Val::Px(10.0),
+      padding: UiRect::all(Val::Px(HUD_PADDING)),
       ..Default::default()
     },
+    BackgroundColor(HUD_BACKGROUND),
   ));
 }
 

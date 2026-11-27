@@ -458,8 +458,10 @@ fn spawn_panel(mut commands: Commands, font: Option<Res<HudFont>>) {
         width: Val::Px(250.0),
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(12.0),
+        padding: UiRect::all(Val::Px(super::HUD_PADDING)),
         ..default()
       },
+      BackgroundColor(super::HUD_BACKGROUND),
     ))
     .with_children(|root| {
       root.spawn((
@@ -470,7 +472,8 @@ fn spawn_panel(mut commands: Commands, font: Option<Res<HudFont>>) {
           font_size: FontSize::Px(13.0),
           ..default()
         },
-        TextColor(Color::WHITE.with_alpha(0.7)),
+        TextColor(super::HUD_TEXT),
+        super::hud_shadow(),
       ));
       root.spawn((
         LegendList,
@@ -568,7 +571,8 @@ fn update_panel(
               font_size: FontSize::Px(13.0),
               ..default()
             },
-            TextColor(Color::WHITE.with_alpha(0.5)),
+            TextColor(super::HUD_TEXT_DIM),
+            super::hud_shadow(),
           ));
         });
     }
