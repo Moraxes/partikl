@@ -16,6 +16,9 @@ pub struct ParticleMaterial {
   pub colors: Handle<ShaderBuffer>,
   #[uniform(2)]
   pub params: RenderParams,
+  /// Etykiety podglądu struktur po id cząstki (`vec2<u32>` na cząstkę, `labels.wesl`).
+  #[storage(3, read_only)]
+  pub labels: Handle<ShaderBuffer>,
   /// Jak `params.analytic_aa`; wybiera tryb mieszania materiału.
   pub analytic_aa: bool,
 }
@@ -34,6 +37,10 @@ pub struct RenderParams {
   /// Długość taktu (`DELTA_TIME`): `vel·tick` to przemieszczenie na takt, z którego liczony jest
   /// kształt elipsy.
   pub tick: f32,
+  /// Tryb kolorów (`ColorMode`).
+  pub color_mode: u32,
+  /// Wybrana struktura (podświetlona, reszta przygaszona); `u32::MAX`: brak.
+  pub selected: u32,
 }
 
 impl Material2d for ParticleMaterial {

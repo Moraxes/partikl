@@ -23,6 +23,7 @@ mod render;
 mod rules;
 mod shaders;
 mod stats;
+mod structures;
 
 const WORLD: Vec2 = Vec2::new(500.0, 330.0);
 

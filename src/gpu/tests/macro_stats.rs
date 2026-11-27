@@ -208,7 +208,7 @@ fn macro_row(particles: &[GpuParticle], grid: &Grid, i: usize) -> [f64; 5] {
   [speed, n40, n4, same / f64::max(n40, 1.0), order]
 }
 
-fn env_list(name: &str) -> Vec<String> {
+pub(super) fn env_list(name: &str) -> Vec<String> {
   std::env::var(name)
     .ok()
     .map(|s| {
@@ -220,7 +220,7 @@ fn env_list(name: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
-fn artifacts_dir(rel: &str) -> PathBuf {
+pub(super) fn artifacts_dir(rel: &str) -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR"))
     .join(".artifacts")
     .join(rel)

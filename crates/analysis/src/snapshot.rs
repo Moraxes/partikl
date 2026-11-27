@@ -1,6 +1,7 @@
 //! Migawka stanu i historia migawek (okno czasu do stabilności wiązań).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use crate::torus::Torus;
 
@@ -95,11 +96,12 @@ impl Frame {
   }
 }
 
-/// Ostatnie migawki w kolejności rosnących kroków, najwyżej `capacity`.
+/// Ostatnie migawki w kolejności rosnących kroków, najwyżej `capacity`. Migawki są współdzielone
+/// (`Arc`), więc kopia historii (np. do analizy w tle) jest tania.
 #[derive(Clone, Debug)]
 pub struct History {
   capacity: usize,
-  frames: VecDeque<Frame>,
+  frames: VecDeque<Arc<Frame>>,
 }
 
 impl History {
@@ -112,7 +114,8 @@ impl History {
 
   /// Dodaje migawkę (najstarsza wypada). Krok nierosnący albo inna liczba cząstek oznacza nową
   /// symulację: historia zaczyna się od nowa.
-  pub fn push(&mut self, frame: Frame) {
+  pub fn push(&mut self, frame: impl Into<Arc<Frame>>) {
+    let frame = frame.into();
     if self
       .frames
       .back()
@@ -142,6 +145,6 @@ impl History {
 
   /// Od najstarszej do najnowszej.
   pub fn frames(&self) -> impl ExactSizeIterator<Item = &Frame> {
-    self.frames.iter()
+    self.frames.iter().map(|f| &**f)
   }
 }

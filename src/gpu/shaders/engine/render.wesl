@@ -4,10 +4,13 @@
 
 import bevy_sprite_render::mesh2d::view_bindings::view;
 import super::types::Particle;
+import super::labels;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage, read> particles: array<Particle>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var<storage, read> colors: array<vec4<f32>>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: RenderParams;
+// Etykiety podglądu struktur po stałym id cząstki (`labels.wesl`).
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var<storage, read> particle_labels: array<vec2<u32>>;
 
 // Obrzeże quada (w promieniach cząstki) na wygładzenie krawędzi: ok. 1 piksela przy promieniu
 // 4 pikseli.
@@ -21,7 +24,7 @@ struct Vertex {
 struct VertexOutput {
   @builtin(position) clip: vec4<f32>,
   @location(0) corner: vec2<f32>,
-  @location(1) @interpolate(flat) species: u32,
+  @location(1) @interpolate(flat) color: vec3<f32>,
 }
 
 struct RenderParams {
@@ -30,6 +33,9 @@ struct RenderParams {
   analytic_aa: f32,
   lag: f32,
   tick: f32,
+  // Tryb kolorów (`labels::MODE_*`) i wybrana struktura (`labels::NONE`: brak).
+  color_mode: u32,
+  selected: u32,
 }
 
 // Warstwa cząstki: skrót jej stałego id (PCG) jako głębokość. Stan leży w kolejności komórek siatki,
@@ -78,13 +84,15 @@ fn vertex(v: Vertex) -> VertexOutput {
   var out: VertexOutput;
   out.clip = view.clip_from_world * vec4<f32>(world, 0.5 * layer(p.id), 1.0);
   out.corner = corner * pad;
-  out.species = p.species;
+  let label = particle_labels[p.id];
+  let base = labels::particle_color(params.color_mode, colors[p.species].rgb, label, p.vel);
+  out.color = labels::highlighted(base, label, params.selected);
   return out;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-  let color = colors[in.species].rgb;
+  let color = in.color;
   if params.analytic_aa > 0.5 {
     // Krycie piksela z odległości od krawędzi okręgu (w jednostkach promienia): pełne w
     // środku, liniowe przejście na szerokość piksela. `fwidth` w jednolitym przepływie.

@@ -172,6 +172,8 @@ pub struct GpuSim {
   pub model_stride: u32,
   /// Kolory typów cząstek (wspólny z materiałem).
   pub colors: Handle<ShaderBuffer>,
+  /// Etykiety podglądu struktur po id cząstki (wspólny z materiałem; `labels.wesl`).
+  pub labels: Handle<ShaderBuffer>,
   pub num_particles: u32,
   pub num_types: u32,
   pub geometry: Geometry,
@@ -290,6 +292,8 @@ impl Plugin for GpuPlugin {
     library.push(load_embedded_asset!(app, "shaders/engine/step_driver.wesl"));
     embedded_asset!(app, "shaders/engine/stats.wesl");
     library.push(load_embedded_asset!(app, "shaders/engine/stats.wesl"));
+    embedded_asset!(app, "shaders/engine/labels.wesl");
+    library.push(load_embedded_asset!(app, "shaders/engine/labels.wesl"));
     embedded_asset!(app, "shaders/engine/render.wesl");
     library.push(load_embedded_asset!(app, "shaders/engine/render.wesl"));
     embedded_asset!(app, "shaders/rules/matrix.wesl");
@@ -540,6 +544,16 @@ fn model_buffer(n: usize, stride: u32) -> ShaderBuffer {
   ShaderBuffer::new(vec![0u32; words], RenderAssetUsages::RENDER_WORLD)
 }
 
+/// Bufor etykiet podglądu: `n` etykiet „brak” (gaz w każdym trybie).
+pub fn labels_buffer(n: usize) -> ShaderBuffer {
+  labels_buffer_from(vec![[u32::MAX; 2]; n])
+}
+
+/// Bufor etykiet podglądu z gotowych wartości (`[struktura, wartość trybu]` po id).
+pub fn labels_buffer_from(labels: Vec<[u32; 2]>) -> ShaderBuffer {
+  ShaderBuffer::new(labels, RenderAssetUsages::RENDER_WORLD)
+}
+
 /// Bufor kolorów typów (liniowe RGBA).
 fn color_buffer(colors: &[LinearRgba]) -> ShaderBuffer {
   let colors: Vec<[f32; 4]> = colors.iter().map(|color| color.to_f32_array()).collect();
@@ -566,6 +580,7 @@ pub fn spawn_sim(
   let model = buffers.add(model_buffer(n, model_stride));
   let palette = Palette::new(look.colors);
   let colors = buffers.add(color_buffer(&palette.0));
+  let labels = buffers.add(labels_buffer(n));
 
   let mut mesh = Mesh::new(
     PrimitiveTopology::TriangleList,
@@ -581,7 +596,10 @@ pub fn spawn_sim(
       analytic_aa: if look.analytic_aa { 1.0 } else { 0.0 },
       lag: 0.0,
       tick: DELTA_TIME as f32,
+      color_mode: 0,
+      selected: u32::MAX,
     },
+    labels: labels.clone(),
     analytic_aa: look.analytic_aa,
   });
   commands.spawn((
@@ -595,6 +613,7 @@ pub fn spawn_sim(
     model,
     model_stride,
     colors,
+    labels,
     num_particles: n as u32,
     num_types: spec.interactions.len() as u32,
     geometry: Geometry::new(world),

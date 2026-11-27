@@ -306,7 +306,10 @@ fn pause_freezes_interpolation_lag() {
       analytic_aa: 0.0,
       lag: 0.0,
       tick: DELTA_TIME as f32,
+      color_mode: 0,
+      selected: u32::MAX,
     },
+    labels: Handle::default(),
     analytic_aa: false,
   });
   w.insert_resource(materials);
