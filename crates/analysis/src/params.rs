@@ -45,7 +45,7 @@ impl Default for Params {
   fn default() -> Self {
     Params {
       eps: 5.0,
-      min_pts: 6,
+      min_pts: 8,
       edge_range: 45.0,
       dt: 0.01,
       window_stride: 25,

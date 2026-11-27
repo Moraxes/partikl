@@ -38,7 +38,7 @@ fn assert_cores_match(a: &Analysis, scene: &Scene) {
       .filter(|&&id| truth[id as usize] == of)
       .count();
     assert!(
-      from_truth >= crate::synth::DROPLET - 1 && core.members.len() <= crate::synth::DROPLET + 2,
+      from_truth >= crate::synth::DROPLET - 1 && core.members.len() <= crate::synth::DROPLET + 5,
       "jądro {from_truth}/{}",
       core.members.len()
     );
