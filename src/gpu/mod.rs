@@ -18,6 +18,7 @@ use rand::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
+mod accumulation;
 mod compute;
 mod reset;
 mod step_budget;
@@ -40,6 +41,7 @@ use crate::options::{RuleSchema, SimOptions, SimState};
 use crate::screen::ScreenSize;
 use crate::spec::ParticleSpec;
 use crate::ui::MainCamera;
+use accumulation::FrameAccumulation;
 use material::ParticleMaterial;
 
 /// Największa liczba taktów fizyki na klatkę obrazu (podkroków GPU jest K razy więcej); nadwyżkę (zacięcie) pomijamy. Poniżej
@@ -317,6 +319,7 @@ impl Plugin for GpuPlugin {
         ExtractResourcePlugin::<Substeps>::default(),
         rules::RulesPlugin,
         compute::GpuComputePlugin,
+        accumulation::AccumulationPlugin,
       ))
       // Bez okna (testy headless) stan dostarcza wywołujący przez `spawn_sim`.
       .add_systems(
@@ -382,8 +385,9 @@ fn update_interpolation(
   }
 }
 
-/// Stosuje `RenderQuality` w trakcie działania (klawisze B i A): format kamery (HDR) i
-/// wygładzanie krawędzi w materiale cząstek (tryb mieszania i flaga w shaderze).
+/// Stosuje `RenderQuality` w trakcie działania (klawisze B, A, `` ` `` i 1–3): format kamery (HDR),
+/// akumulację klatek na kamerze i wygładzanie krawędzi oraz motion blur w materiale cząstek (tryb
+/// mieszania i flagi w shaderze).
 fn apply_render_quality(
   quality: Res<RenderQuality>,
   mut commands: Commands,
@@ -402,6 +406,12 @@ fn apply_render_quality(
       camera.insert((Tonemapping::default(), DebandDither::default()));
     } else {
       camera.insert((Tonemapping::None, DebandDither::Disabled));
+    }
+    // Usunięcie znacznika zwalnia historię; ponowne wejście w tryb zaczyna od czarnego obrazu.
+    if quality.motion_blur == MotionBlur::Accumulation {
+      camera.insert(FrameAccumulation);
+    } else {
+      camera.remove::<FrameAccumulation>();
     }
   }
   for (_, material) in materials.iter_mut() {
@@ -486,7 +496,7 @@ pub enum MotionBlur {
   Off = 0,
   /// Miękki zanik wydłużonej elipsy wzdłuż osi, krycie ~1/wydłużenie (klawisz 1).
   Elongation = 1,
-  /// Akumulacja klatek: poprzednia klatka z mnożnikiem ~0.8 pod nową (klawisz 2).
+  /// Akumulacja klatek: poprzednia klatka z mnożnikiem `accumulation::FADE` pod nową (klawisz 2).
   Accumulation = 2,
   /// Wielokrotne próbki wzdłuż toru w obrębie taktu (klawisz 3).
   MultiSample = 3,
@@ -573,6 +583,9 @@ pub fn spawn_camera(
   }
   if !quality.tonemapping {
     camera.insert((Tonemapping::None, DebandDither::Disabled));
+  }
+  if quality.motion_blur == MotionBlur::Accumulation {
+    camera.insert(FrameAccumulation);
   }
   if let Some(image) = target {
     camera.insert(RenderTarget::Image(image.into()));

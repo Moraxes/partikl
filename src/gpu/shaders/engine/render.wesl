@@ -33,7 +33,8 @@ struct RenderParams {
   lag: f32,
   tick: f32,
   // Tryb motion blur (`MotionBlur` w `src/gpu/mod.rs`): 0 wyłączony, 1 rozmyte wydłużenie,
-  // 2 akumulacja klatek i 3 wielokrotne próbki (dwa ostatnie na razie jak 0).
+  // 2 akumulacja klatek (cząstki jak przy 0, zanik poprzedniej klatki robi `accumulation.rs`)
+  // i 3 wielokrotne próbki (na razie jak 0).
   motion_blur: u32,
 }
 
