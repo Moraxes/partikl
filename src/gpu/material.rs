@@ -1,9 +1,12 @@
+use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{
+  AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
-use bevy::sprite_render::{AlphaMode2d, Material2d};
+use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPipeline};
 
 use crate::gpu::MotionBlur;
 
@@ -11,6 +14,7 @@ const SHADER: &str = "embedded://partikl/gpu/shaders/engine/render.wesl";
 
 /// Materiał cząstek: vertex shader czyta stan wprost z bufora (bez encji na cząstkę).
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(ParticleMaterialKey)]
 pub struct ParticleMaterial {
   #[storage(0, read_only)]
   pub particles: Handle<ShaderBuffer>,
@@ -38,6 +42,29 @@ pub struct RenderParams {
   pub tick: f32,
   /// Tryb motion blur jako `MotionBlur as u32`.
   pub motion_blur: u32,
+  /// Dodatkowe cofnięcie (s) próbki toru w trybie wielokrotnych próbek; 0 dla zwykłego rysunku.
+  pub sample_lag: f32,
+  /// Mnożnik krycia próbki toru w trybie wielokrotnych próbek; 1 dla zwykłego rysunku.
+  pub sample_alpha: f32,
+}
+
+/// Klucz specjalizacji potoku: zapis głębokości przy alpha blendingu.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct ParticleMaterialKey {
+  depth_write: bool,
+}
+
+impl From<&ParticleMaterial> for ParticleMaterialKey {
+  fn from(material: &ParticleMaterial) -> Self {
+    // Wielokrotne próbki bez wygładzania: aktualna pozycja (pierwsza próbka) ma pełne krycie,
+    // więc może zapisać warstwę jak w trybie opaque i przykrycie nadal zależy od `p.id`. Krawędź
+    // wygładzona (krycie ułamkowe) zapisałaby głębokość półprzezroczystym pikselem i zasłoniła
+    // cząstki rysowane później (ciemna obwódka), więc z wygładzaniem bez zapisu.
+    ParticleMaterialKey {
+      depth_write: material.params.motion_blur == MotionBlur::MultiSample as u32
+        && !material.analytic_aa,
+    }
+  }
 }
 
 impl Material2d for ParticleMaterial {
@@ -50,11 +77,31 @@ impl Material2d for ParticleMaterial {
   }
 
   fn alpha_mode(&self) -> AlphaMode2d {
-    // Rozmyte wydłużenie wymaga krycia z alpha blendingiem także bez wygładzania krawędzi.
-    if self.analytic_aa || self.params.motion_blur == MotionBlur::Elongation as u32 {
+    // Rozmyte wydłużenie i wielokrotne próbki wymagają krycia z alpha blendingiem także bez
+    // wygładzania krawędzi.
+    let blur = self.params.motion_blur;
+    if self.analytic_aa
+      || blur == MotionBlur::Elongation as u32
+      || blur == MotionBlur::MultiSample as u32
+    {
       AlphaMode2d::Blend
     } else {
       AlphaMode2d::Opaque
     }
+  }
+
+  fn specialize(
+    _pipeline: &Material2dPipeline,
+    descriptor: &mut RenderPipelineDescriptor,
+    _layout: &MeshVertexBufferLayoutRef,
+    key: Material2dKey<Self>,
+  ) -> Result<(), SpecializedMeshPipelineError> {
+    // Bevy przy alpha blendingu wyłącza zapis głębokości; test (`GreaterEqual`) zostaje.
+    if key.bind_group_data.depth_write
+      && let Some(depth) = descriptor.depth_stencil.as_mut()
+    {
+      depth.depth_write_enabled = Some(true);
+    }
+    Ok(())
   }
 }
