@@ -39,13 +39,30 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 
 /// Mnożnik poprzedniej klatki (w świetle liniowym): ślad cząstki gaśnie do ok. 10% po 10
 /// klatkach, czyli przy 60 FPS smuga ma ok. 1/6 s. Stała na klatkę, nie na sekundę.
-pub const FADE: f32 = 0.8;
+const FADE: f32 = 0.8;
+
+/// Mnożnik poprzedniej klatki dla skali rozmycia: długość smugi (`1 − mnożnik` odwrotnie
+/// proporcjonalne) rośnie liniowo ze skalą; granica 0,98 chroni przed nieskończoną smugą.
+pub fn fade_for_scale(scale: f32) -> f32 {
+  (1.0 - (1.0 - FADE) / scale.max(1.0e-3)).clamp(0.0, 0.98)
+}
 
 /// Znacznik kamery, której obraz akumuluje klatki; wstawia go `apply_render_quality` w trybie
 /// `MotionBlur::Accumulation`.
-#[derive(Component, Clone, Copy, Debug, Default, ExtractComponent)]
+#[derive(Component, Clone, Copy, Debug, ExtractComponent)]
 #[extract_app(RenderApp)]
-pub struct FrameAccumulation;
+pub struct FrameAccumulation {
+  /// Mnożnik poprzedniej klatki.
+  fade: f32,
+}
+
+impl FrameAccumulation {
+  pub fn with_scale(scale: f32) -> Self {
+    Self {
+      fade: fade_for_scale(scale),
+    }
+  }
+}
 
 pub struct AccumulationPlugin;
 
@@ -148,11 +165,11 @@ fn prepare(
 
 /// Przed głównym przebiegiem: historia × `FADE` jako tło klatki (zamiast czyszczenia).
 fn fade(
-  view: ViewQuery<(&ViewTarget, &History)>,
+  view: ViewQuery<(&ViewTarget, &History, &FrameAccumulation)>,
   pipeline_cache: Res<PipelineCache>,
   mut ctx: RenderContext,
 ) {
-  let (target, history) = view.into_inner();
+  let (target, history, accumulation) = view.into_inner();
   let Some(pipeline) = pipeline_cache.get_render_pipeline(history.pipeline) else {
     return;
   };
@@ -168,7 +185,11 @@ fn fade(
   });
   pass.set_render_pipeline(pipeline);
   pass.set_bind_group(0, &history.bind_group, &[]);
-  pass.set_blend_constant(LinearRgba::rgb(FADE, FADE, FADE));
+  pass.set_blend_constant(LinearRgba::rgb(
+    accumulation.fade,
+    accumulation.fade,
+    accumulation.fade,
+  ));
   pass.draw(0..3, 0..1);
 }
 

@@ -385,23 +385,15 @@ fn update_interpolation(
   }
 }
 
-/// Stosuje `RenderQuality` w trakcie działania (klawisze B, A, `` ` `` i 1–3): format kamery (HDR),
-/// akumulację klatek na kamerze, widoczność próbek toru oraz wygładzanie krawędzi i motion blur
-/// w materiale cząstek (tryb mieszania i flagi w shaderze).
+/// Stosuje `RenderQuality` w trakcie działania (klawisze B, A, `` ` ``, 1–2, `-` i `=`): format kamery (HDR),
+/// akumulację klatek na kamerze i wygładzanie krawędzi oraz motion blur w materiale cząstek (tryb
+/// mieszania i flagi w shaderze).
 fn apply_render_quality(
   quality: Res<RenderQuality>,
   mut commands: Commands,
   cameras: Query<Entity, With<MainCamera>>,
-  mut path_samples: Query<&mut Visibility, With<PathSample>>,
   mut materials: ResMut<Assets<ParticleMaterial>>,
 ) {
-  for mut visibility in &mut path_samples {
-    *visibility = if quality.motion_blur == MotionBlur::MultiSample {
-      Visibility::Inherited
-    } else {
-      Visibility::Hidden
-    };
-  }
   for camera in &cameras {
     let mut camera = commands.entity(camera);
     if quality.hdr {
@@ -417,7 +409,7 @@ fn apply_render_quality(
     }
     // Usunięcie znacznika zwalnia historię; ponowne wejście w tryb zaczyna od czarnego obrazu.
     if quality.motion_blur == MotionBlur::Accumulation {
-      camera.insert(FrameAccumulation);
+      camera.insert(FrameAccumulation::with_scale(quality.blur_scale));
     } else {
       camera.remove::<FrameAccumulation>();
     }
@@ -426,6 +418,7 @@ fn apply_render_quality(
     material.analytic_aa = quality.analytic_aa;
     material.params.analytic_aa = if quality.analytic_aa { 1.0 } else { 0.0 };
     material.params.motion_blur = quality.motion_blur as u32;
+    material.params.blur_scale = quality.blur_scale;
   }
 }
 
@@ -491,8 +484,22 @@ pub struct RenderQuality {
   pub tonemapping: bool,
   /// Krawędź elipsy wygładzona w fragment shaderze (alpha blending); z MSAA wyłączonym.
   pub analytic_aa: bool,
-  /// Rozmycie ruchu; klawisze `` ` ``, 1, 2, 3.
+  /// Rozmycie ruchu; klawisze `` ` ``, 1, 2.
   pub motion_blur: MotionBlur,
+  /// Skala rozmycia (klawisze `-` i `=`): mnoży wydłużenie w trybie 1 i długość smugi w trybie 2.
+  pub blur_scale: f32,
+}
+
+/// Zakres skali rozmycia i krok (mnożnik na naciśnięcie klawisza).
+pub const BLUR_SCALE_MIN: f32 = 0.25;
+pub const BLUR_SCALE_MAX: f32 = 4.0;
+pub const BLUR_SCALE_STEP: f32 = 1.25;
+
+impl RenderQuality {
+  /// Skala po `steps` krokach (ujemne: mniejsza), w granicach `BLUR_SCALE_MIN..=BLUR_SCALE_MAX`.
+  pub fn scaled_blur(&self, steps: i32) -> f32 {
+    (self.blur_scale * BLUR_SCALE_STEP.powi(steps)).clamp(BLUR_SCALE_MIN, BLUR_SCALE_MAX)
+  }
 }
 
 /// Tryb rozmycia ruchu. Wartość liczbowa trafia do shadera (`RenderParams::motion_blur`).
@@ -506,41 +513,15 @@ pub enum MotionBlur {
   Elongation = 1,
   /// Akumulacja klatek: poprzednia klatka z mnożnikiem `accumulation::FADE` pod nową (klawisz 2).
   Accumulation = 2,
-  /// Wielokrotne próbki wzdłuż toru w obrębie taktu: cząstki rysowane `PATH_SAMPLES` razy
-  /// (klawisz 3).
-  MultiSample = 3,
-}
-
-/// Liczba próbek toru (z aktualną pozycją) w trybie `MotionBlur::MultiSample`.
-pub const PATH_SAMPLES: u32 = 4;
-
-/// Encja rysująca dodatkową próbkę toru (motion blur 3): ta sama siatka co zwykły rysunek, własny
-/// materiał z cofnięciem `k/N` taktu. Poza trybem ukryta (bez kosztu). Każda próbka to osobny
-/// draw (`N` zamiast 1) przy tej samej siatce, więc pamięć nie rośnie z `N`; kolejność
-/// rysowania (z `Transform`) to aktualna pozycja, potem coraz starsze próbki.
-#[derive(Component)]
-struct PathSample;
-
-/// Parametry próbki toru `k` (0 to aktualna pozycja): cofnięcie o `k/N` taktu i krycie
-/// `1/(k+1)`. Przy kolejności od aktualnej pozycji takie krycie daje w pikselu przykrytym przez
-/// próbki `k..N` dokładnie średnią w czasie `(N − k)/N`, więc ogon wygasa liniowo, a nieruchoma
-/// cząstka (wszystkie próbki w jednym miejscu) wygląda jak bez rozmycia.
-fn path_sample_params(params: RenderParams, k: u32) -> RenderParams {
-  RenderParams {
-    sample_lag: k as f32 / PATH_SAMPLES as f32 * params.tick,
-    sample_alpha: 1.0 / (k + 1) as f32,
-    ..params
-  }
 }
 
 impl MotionBlur {
-  /// Tryb przypisany klawiszowi (`Backquote`, `Digit1..3`).
+  /// Tryb przypisany klawiszowi (`Backquote`, `Digit1..2`).
   pub fn from_key(key: KeyCode) -> Option<MotionBlur> {
     match key {
       KeyCode::Backquote => Some(MotionBlur::Off),
       KeyCode::Digit1 => Some(MotionBlur::Elongation),
       KeyCode::Digit2 => Some(MotionBlur::Accumulation),
-      KeyCode::Digit3 => Some(MotionBlur::MultiSample),
       _ => None,
     }
   }
@@ -551,7 +532,6 @@ impl MotionBlur {
       MotionBlur::Off => "`",
       MotionBlur::Elongation => "1",
       MotionBlur::Accumulation => "2",
-      MotionBlur::MultiSample => "3",
     }
   }
 
@@ -560,7 +540,6 @@ impl MotionBlur {
       MotionBlur::Off => "off",
       MotionBlur::Elongation => "elongation",
       MotionBlur::Accumulation => "accumulation",
-      MotionBlur::MultiSample => "multisample",
     }
   }
 }
@@ -573,6 +552,7 @@ impl Default for RenderQuality {
       tonemapping: true,
       analytic_aa: false,
       motion_blur: MotionBlur::Off,
+      blur_scale: 1.0,
     }
   }
 }
@@ -616,7 +596,7 @@ pub fn spawn_camera(
     camera.insert((Tonemapping::None, DebandDither::Disabled));
   }
   if quality.motion_blur == MotionBlur::Accumulation {
-    camera.insert(FrameAccumulation);
+    camera.insert(FrameAccumulation::with_scale(quality.blur_scale));
   }
   if let Some(image) = target {
     camera.insert(RenderTarget::Image(image.into()));
@@ -667,36 +647,25 @@ pub fn spawn_sim(
     RenderAssetUsages::RENDER_WORLD,
   );
   mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, particle_quads(n));
-  let mesh = meshes.add(mesh);
-  let params = RenderParams {
-    radius: look.size,
-    velocity_threshold: VELOCITY_THRESHOLD,
-    analytic_aa: if look.analytic_aa { 1.0 } else { 0.0 },
-    lag: 0.0,
-    tick: DELTA_TIME as f32,
-    motion_blur: MotionBlur::Off as u32,
-    sample_lag: 0.0,
-    sample_alpha: 1.0,
-  };
-  // Próbka 0 to zwykły rysunek; pozostałe widać tylko w trybie wielokrotnych próbek.
-  for k in 0..PATH_SAMPLES {
-    let material = materials.add(ParticleMaterial {
-      particles: state.clone(),
-      colors: colors.clone(),
-      params: path_sample_params(params, k),
-      analytic_aa: look.analytic_aa,
-    });
-    let mut entity = commands.spawn((
-      Mesh2d(mesh.clone()),
-      MeshMaterial2d(material),
-      NoFrustumCulling,
-      // Przy alpha blendingu Bevy sortuje po z: próbki od aktualnej pozycji do najstarszej.
-      Transform::from_xyz(0.0, 0.0, k as f32),
-    ));
-    if k > 0 {
-      entity.insert((PathSample, Visibility::Hidden));
-    }
-  }
+  let material = materials.add(ParticleMaterial {
+    particles: state.clone(),
+    colors: colors.clone(),
+    params: RenderParams {
+      radius: look.size,
+      velocity_threshold: VELOCITY_THRESHOLD,
+      analytic_aa: if look.analytic_aa { 1.0 } else { 0.0 },
+      lag: 0.0,
+      tick: DELTA_TIME as f32,
+      motion_blur: MotionBlur::Off as u32,
+      blur_scale: 1.0,
+    },
+    analytic_aa: look.analytic_aa,
+  });
+  commands.spawn((
+    Mesh2d(meshes.add(mesh)),
+    MeshMaterial2d(material),
+    NoFrustumCulling,
+  ));
 
   commands.insert_resource(GpuSim {
     state: state.clone(),
