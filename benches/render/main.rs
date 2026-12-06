@@ -58,7 +58,7 @@ struct Args {
   /// Analityczne wygładzanie krawędzi w fragment shaderze (alpha blending), z MSAA 1.
   #[arg(long, value_delimiter = ',', default_value = "false")]
   aa: Vec<bool>,
-  /// Tryby motion blur: off, elongation, accumulation, multisample (klawisze ` 1 2 3).
+  /// Tryby motion blur: off, elongation, accumulation (klawisze ` 1 2 3).
   #[arg(long, value_delimiter = ',', default_value = "off", value_parser = parse_blur)]
   blur: Vec<MotionBlur>,
   /// Katalog na zrzuty (PNG, pełny obraz) pierwszej klatki trybu `draw` każdego wariantu.
@@ -134,10 +134,7 @@ fn parse_blur(s: &str) -> Result<MotionBlur, String> {
     "off" => Ok(MotionBlur::Off),
     "elongation" => Ok(MotionBlur::Elongation),
     "accumulation" => Ok(MotionBlur::Accumulation),
-    "multisample" => Ok(MotionBlur::MultiSample),
-    other => Err(format!(
-      "{other}: off, elongation, accumulation, multisample"
-    )),
+    other => Err(format!("{other}: off, elongation, accumulation")),
   }
 }
 
@@ -465,6 +462,7 @@ fn main() {
               tonemapping,
               analytic_aa,
               motion_blur: blur,
+              blur_scale: 1.0,
             };
             let offscreen = Offscreen {
               size: TARGET,

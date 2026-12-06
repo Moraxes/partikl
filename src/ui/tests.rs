@@ -492,7 +492,7 @@ fn hud_lists_reroll_keys() {
   assert!(text.contains("new colors  Y"), "{text}");
 }
 
-/// Backquote, 1, 2 i 3 wybierają tryb rozmycia ruchu.
+/// Backquote, 1 i 2 wybierają tryb rozmycia ruchu.
 #[test]
 fn motion_blur_keys_select_mode() {
   let mut app = input_app();
@@ -501,10 +501,31 @@ fn motion_blur_keys_select_mode() {
   for (key, mode) in [
     (KeyCode::Digit1, MotionBlur::Elongation),
     (KeyCode::Digit2, MotionBlur::Accumulation),
-    (KeyCode::Digit3, MotionBlur::MultiSample),
     (KeyCode::Backquote, MotionBlur::Off),
   ] {
     tap_key(&mut app, key);
     assert_eq!(app.world().resource::<RenderQuality>().motion_blur, mode);
   }
+}
+
+/// `=` powiększa, `-` zmniejsza skalę rozmycia; skala nie wychodzi poza zakres.
+#[test]
+fn blur_scale_keys_change_scale_within_range() {
+  let mut app = input_app();
+  app.add_systems(Update, handle_keyboard_input);
+  app.update();
+  let scale = |app: &App| app.world().resource::<RenderQuality>().blur_scale;
+  let start = scale(&app);
+  tap_key(&mut app, KeyCode::Equal);
+  assert!(scale(&app) > start);
+  tap_key(&mut app, KeyCode::Minus);
+  tap_key(&mut app, KeyCode::Minus);
+  assert!(scale(&app) < start);
+  for _ in 0..50 {
+    tap_key(&mut app, KeyCode::Minus);
+  }
+  assert!(scale(&app) > 0.0);
+  let low = scale(&app);
+  tap_key(&mut app, KeyCode::Minus);
+  assert_eq!(scale(&app), low);
 }

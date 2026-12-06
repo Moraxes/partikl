@@ -105,11 +105,12 @@ pub fn hud_text(
     })
     .collect();
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     quality.motion_blur.label(),
     quality.motion_blur.key(),
+    quality.blur_scale,
   )
 }
 
@@ -211,6 +212,11 @@ pub fn handle_keyboard_input(
   for key in keyboard.get_just_pressed() {
     if let Some(mode) = MotionBlur::from_key(*key) {
       quality.motion_blur = mode;
+    }
+  }
+  for (key, steps) in [(KeyCode::Minus, -1), (KeyCode::Equal, 1)] {
+    if keyboard.just_pressed(key) {
+      quality.blur_scale = quality.scaled_blur(steps);
     }
   }
   if keyboard.just_pressed(KeyCode::KeyC) {

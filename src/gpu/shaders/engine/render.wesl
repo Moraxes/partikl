@@ -33,16 +33,13 @@ struct RenderParams {
   lag: f32,
   tick: f32,
   // Tryb motion blur (`MotionBlur` w `src/gpu/mod.rs`): 0 wyłączony, 1 rozmyte wydłużenie,
-  // 2 akumulacja klatek (cząstki jak przy 0, zanik poprzedniej klatki robi `accumulation.rs`)
-  // i 3 wielokrotne próbki (cząstka rysowana kilka razy, patrz `PathSample` w `src/gpu/mod.rs`).
+  // i 2 akumulacja klatek (cząstki jak przy 0, zanik poprzedniej klatki robi `accumulation.rs`).
   motion_blur: u32,
-  // Próbka toru (tryb 3): dodatkowe cofnięcie w sekundach i mnożnik krycia; poza trybem 0 i 1.
-  sample_lag: f32,
-  sample_alpha: f32,
+  // Skala rozmycia (`RenderQuality::blur_scale`): mnoży wydłużenie w trybie 1.
+  blur_scale: f32,
 }
 
 const MOTION_BLUR_ELONGATION: u32 = 1u;
-const MOTION_BLUR_MULTISAMPLE: u32 = 3u;
 
 // Warstwa cząstki: skrót jej stałego id (PCG) jako głębokość. Stan leży w kolejności komórek siatki,
 // więc bez tego (opaque, wygrywa ostatnia rysowana) cząstka z późniejszej komórki zawsze
@@ -59,7 +56,10 @@ fn layer(index: u32) -> f32 {
 fn vertex(v: Vertex) -> VertexOutput {
   let p = particles[u32(v.position.z)];
   let corner = v.position.xy;
-  let velocity = p.vel * params.tick;
+  var velocity = p.vel * params.tick;
+  if params.motion_blur == MOTION_BLUR_ELONGATION {
+    velocity = velocity * params.blur_scale;
+  }
   var axes = vec2<f32>(params.radius);
   var rot = vec2<f32>(1.0, 0.0);
   var stretch = 1.0;
@@ -84,8 +84,7 @@ fn vertex(v: Vertex) -> VertexOutput {
   let local = corner * pad * axes;
   // Interpolacja: pozycja sprzed `lag` sekund (cofnięcie wzdłuż prędkości). Prędkość nie zawija się na
   // torusie, więc tuż po zawinięciu cząstka jest rysowana poza światem, a nie pasem przez świat.
-  // Próbka toru (tryb 3) jest cofnięta dalej o `sample_lag`; ta sama warstwa co cząstka.
-  let center = p.pos - (params.lag + params.sample_lag) * p.vel;
+  let center = p.pos - params.lag * p.vel;
   let world = center + vec2<f32>(
     rot.x * local.x - rot.y * local.y,
     rot.y * local.x + rot.x * local.y
@@ -121,9 +120,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let w = clamp(in.stretch - 1.0, 0.0, 1.0);
     let fade = mix(1.0, 1.0 - d * d, w);
     coverage = coverage * fade / mix(1.0, in.stretch, w);
-  }
-  if params.motion_blur == MOTION_BLUR_MULTISAMPLE {
-    return vec4<f32>(color, coverage * params.sample_alpha);
   }
   if params.analytic_aa > 0.5 || params.motion_blur == MOTION_BLUR_ELONGATION {
     return vec4<f32>(color, coverage);
