@@ -307,6 +307,8 @@ fn pause_freezes_interpolation_lag() {
       lag: 0.0,
       tick: DELTA_TIME as f32,
       motion_blur: 0,
+      sample_lag: 0.0,
+      sample_alpha: 1.0,
     },
     analytic_aa: false,
   });
@@ -607,5 +609,171 @@ fn accumulation_leaves_fading_trail_and_keeps_static_scene_stable() {
     lit(&frames(&mut harness, 1), near(second)).0,
     0,
     "historia przetrwała wyjście z trybu"
+  );
+}
+
+/// Wielokrotne próbki (motion blur 3): szybka cząstka ma za sobą (przeciw ruchowi) ogon
+/// ciemniejszy od głowy, a przed sobą nie sięga dalej niż bez rozmycia; nieruchoma zapala te same
+/// piksele co bez rozmycia, a po wyjściu z trybu ogona nie ma.
+#[test]
+fn multisample_draws_dimmer_trail_behind_fast_particle() {
+  use crate::gpu::headless::Offscreen;
+  let world = Vec2::new(200.0, 120.0);
+  let size = (world * 2.0).as_uvec2();
+  let multisample = RenderQuality {
+    motion_blur: MotionBlur::MultiSample,
+    ..RenderQuality::default()
+  };
+  // Szybka cząstka: 15 jednostek na takt, próbki co ok. 3,75 jednostki wstecz.
+  let fast = GpuParticle {
+    pos: [0.0, 0.0],
+    vel: [1500.0, 0.0],
+    species: 0,
+    id: 0,
+  };
+  let spec = zero_forces(spec(&mut StdRng::seed_from_u64(1), 2));
+  let Some(mut harness) = Harness::with_render(
+    SimOptions::default(),
+    spec,
+    vec![fast],
+    world,
+    Some(Offscreen {
+      size,
+      quality: RenderQuality::default(),
+      app_colors: false,
+      real_time: false,
+    }),
+  ) else {
+    return;
+  };
+  let frame = |harness: &mut Harness, quality: RenderQuality| {
+    harness.set_quality(quality);
+    for _ in 0..6 {
+      harness.update();
+    }
+    harness.target_pixels()
+  };
+  // Zapalone piksele (biała cząstka na czarnym tle).
+  let lit = |pixels: &[u8]| -> Vec<bool> { pixels.chunks(4).map(|px| px[0] > 40).collect() };
+  // Zakres x (piksele) zapalonych pikseli.
+  let extent = |pixels: &[u8]| {
+    let (mut min, mut max) = (u32::MAX, 0);
+    for (i, on) in lit(pixels).into_iter().enumerate() {
+      if on {
+        let x = i as u32 % size.x;
+        min = min.min(x);
+        max = max.max(x);
+      }
+    }
+    (min, max)
+  };
+  // Najjaśniejszy piksel w kolumnach `columns`.
+  let brightest = |pixels: &[u8], columns: std::ops::Range<u32>| {
+    pixels
+      .chunks(4)
+      .enumerate()
+      .filter(|(i, _)| columns.contains(&(*i as u32 % size.x)))
+      .map(|(_, px)| px[0])
+      .max()
+      .unwrap_or(0)
+  };
+
+  let off = frame(&mut harness, RenderQuality::default());
+  let (off_min, off_max) = extent(&off);
+  assert!(
+    off_min <= off_max,
+    "bez rozmycia: cząstka nie jest narysowana"
+  );
+  let blurred = frame(&mut harness, multisample);
+  let (min, max) = extent(&blurred);
+  assert!(min < off_min, "brak ogona za cząstką ({min} vs {off_min})");
+  assert!(max <= off_max, "próbki przed cząstką ({max} vs {off_max})");
+  let tail = brightest(&blurred, min..off_min);
+  let head = brightest(&blurred, off_min..off_max + 1);
+  assert!(
+    tail < head,
+    "ogon ({tail}) nie jest ciemniejszy od głowy ({head})"
+  );
+  assert_eq!(
+    lit(&frame(&mut harness, RenderQuality::default())),
+    lit(&off),
+    "po wyjściu z trybu został ogon"
+  );
+
+  // Nieruchoma cząstka: wszystkie próbki w jednym miejscu, obraz jak bez rozmycia.
+  harness.set_state(vec![GpuParticle {
+    vel: [0.0, 0.0],
+    ..fast
+  }]);
+  let still_off = frame(&mut harness, RenderQuality::default());
+  assert!(
+    lit(&still_off).contains(&true),
+    "cząstka nie jest narysowana"
+  );
+  assert_eq!(
+    lit(&frame(&mut harness, multisample)),
+    lit(&still_off),
+    "nieruchoma cząstka z próbkami inna niż bez nich"
+  );
+}
+
+/// Wielokrotne próbki (motion blur 3) zachowują warstwy: dwie nakładające się szybkie cząstki
+/// różnych gatunków dają w głowie ten sam piksel niezależnie od kolejności w buforze stanu
+/// (próbki zapisują głębokość jak rysunek bez rozmycia, mimo alpha blendingu). W samym ogonie
+/// (tylko półprzezroczyste próbki) kolejność nie jest rozstrzygnięta.
+#[test]
+fn multisample_keeps_order_regardless_of_buffer_order() {
+  use crate::gpu::headless::Offscreen;
+  let world = Vec2::new(200.0, 120.0);
+  let size = (world * 2.0).as_uvec2();
+  let a = GpuParticle {
+    pos: [0.0, 0.0],
+    vel: [1500.0, 0.0],
+    species: 0,
+    id: 0,
+  };
+  let b = GpuParticle {
+    species: 1,
+    id: 1,
+    ..a
+  };
+  let spec = zero_forces(spec(&mut StdRng::seed_from_u64(1), 2));
+  let Some(mut harness) = Harness::with_render(
+    SimOptions::default(),
+    spec,
+    vec![a, b],
+    world,
+    Some(Offscreen {
+      size,
+      quality: RenderQuality {
+        motion_blur: MotionBlur::MultiSample,
+        ..RenderQuality::default()
+      },
+      app_colors: true,
+      real_time: false,
+    }),
+  ) else {
+    return;
+  };
+  // Piksel w środku głowy (aktualna pozycja i starsze próbki obu cząstek).
+  let pixel_at = |harness: &mut Harness| -> [u8; 4] {
+    for _ in 0..6 {
+      harness.update();
+    }
+    let px = harness.target_pixels();
+    let i = (((size.y / 2) * size.x + size.x / 2) * 4) as usize;
+    [px[i], px[i + 1], px[i + 2], px[i + 3]]
+  };
+
+  let order_ab = pixel_at(&mut harness);
+  assert!(
+    order_ab[..3].iter().any(|&c| c > 0),
+    "cząstka nie jest narysowana"
+  );
+  harness.set_state(vec![b, a]);
+  let order_ba = pixel_at(&mut harness);
+  assert_eq!(
+    order_ab, order_ba,
+    "zmiana kolejności w buforze zmieniła kolor na wierzchu: {order_ab:?} vs {order_ba:?}"
   );
 }

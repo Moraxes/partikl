@@ -386,14 +386,22 @@ fn update_interpolation(
 }
 
 /// Stosuje `RenderQuality` w trakcie działania (klawisze B, A, `` ` `` i 1–3): format kamery (HDR),
-/// akumulację klatek na kamerze i wygładzanie krawędzi oraz motion blur w materiale cząstek (tryb
-/// mieszania i flagi w shaderze).
+/// akumulację klatek na kamerze, widoczność próbek toru oraz wygładzanie krawędzi i motion blur
+/// w materiale cząstek (tryb mieszania i flagi w shaderze).
 fn apply_render_quality(
   quality: Res<RenderQuality>,
   mut commands: Commands,
   cameras: Query<Entity, With<MainCamera>>,
+  mut path_samples: Query<&mut Visibility, With<PathSample>>,
   mut materials: ResMut<Assets<ParticleMaterial>>,
 ) {
+  for mut visibility in &mut path_samples {
+    *visibility = if quality.motion_blur == MotionBlur::MultiSample {
+      Visibility::Inherited
+    } else {
+      Visibility::Hidden
+    };
+  }
   for camera in &cameras {
     let mut camera = commands.entity(camera);
     if quality.hdr {
@@ -498,8 +506,31 @@ pub enum MotionBlur {
   Elongation = 1,
   /// Akumulacja klatek: poprzednia klatka z mnożnikiem `accumulation::FADE` pod nową (klawisz 2).
   Accumulation = 2,
-  /// Wielokrotne próbki wzdłuż toru w obrębie taktu (klawisz 3).
+  /// Wielokrotne próbki wzdłuż toru w obrębie taktu: cząstki rysowane `PATH_SAMPLES` razy
+  /// (klawisz 3).
   MultiSample = 3,
+}
+
+/// Liczba próbek toru (z aktualną pozycją) w trybie `MotionBlur::MultiSample`.
+pub const PATH_SAMPLES: u32 = 4;
+
+/// Encja rysująca dodatkową próbkę toru (motion blur 3): ta sama siatka co zwykły rysunek, własny
+/// materiał z cofnięciem `k/N` taktu. Poza trybem ukryta (bez kosztu). Każda próbka to osobny
+/// draw (`N` zamiast 1) przy tej samej siatce, więc pamięć nie rośnie z `N`; kolejność
+/// rysowania (z `Transform`) to aktualna pozycja, potem coraz starsze próbki.
+#[derive(Component)]
+struct PathSample;
+
+/// Parametry próbki toru `k` (0 to aktualna pozycja): cofnięcie o `k/N` taktu i krycie
+/// `1/(k+1)`. Przy kolejności od aktualnej pozycji takie krycie daje w pikselu przykrytym przez
+/// próbki `k..N` dokładnie średnią w czasie `(N − k)/N`, więc ogon wygasa liniowo, a nieruchoma
+/// cząstka (wszystkie próbki w jednym miejscu) wygląda jak bez rozmycia.
+fn path_sample_params(params: RenderParams, k: u32) -> RenderParams {
+  RenderParams {
+    sample_lag: k as f32 / PATH_SAMPLES as f32 * params.tick,
+    sample_alpha: 1.0 / (k + 1) as f32,
+    ..params
+  }
 }
 
 impl MotionBlur {
@@ -636,24 +667,36 @@ pub fn spawn_sim(
     RenderAssetUsages::RENDER_WORLD,
   );
   mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, particle_quads(n));
-  let material = materials.add(ParticleMaterial {
-    particles: state.clone(),
-    colors: colors.clone(),
-    params: RenderParams {
-      radius: look.size,
-      velocity_threshold: VELOCITY_THRESHOLD,
-      analytic_aa: if look.analytic_aa { 1.0 } else { 0.0 },
-      lag: 0.0,
-      tick: DELTA_TIME as f32,
-      motion_blur: MotionBlur::Off as u32,
-    },
-    analytic_aa: look.analytic_aa,
-  });
-  commands.spawn((
-    Mesh2d(meshes.add(mesh)),
-    MeshMaterial2d(material),
-    NoFrustumCulling,
-  ));
+  let mesh = meshes.add(mesh);
+  let params = RenderParams {
+    radius: look.size,
+    velocity_threshold: VELOCITY_THRESHOLD,
+    analytic_aa: if look.analytic_aa { 1.0 } else { 0.0 },
+    lag: 0.0,
+    tick: DELTA_TIME as f32,
+    motion_blur: MotionBlur::Off as u32,
+    sample_lag: 0.0,
+    sample_alpha: 1.0,
+  };
+  // Próbka 0 to zwykły rysunek; pozostałe widać tylko w trybie wielokrotnych próbek.
+  for k in 0..PATH_SAMPLES {
+    let material = materials.add(ParticleMaterial {
+      particles: state.clone(),
+      colors: colors.clone(),
+      params: path_sample_params(params, k),
+      analytic_aa: look.analytic_aa,
+    });
+    let mut entity = commands.spawn((
+      Mesh2d(mesh.clone()),
+      MeshMaterial2d(material),
+      NoFrustumCulling,
+      // Przy alpha blendingu Bevy sortuje po z: próbki od aktualnej pozycji do najstarszej.
+      Transform::from_xyz(0.0, 0.0, k as f32),
+    ));
+    if k > 0 {
+      entity.insert((PathSample, Visibility::Hidden));
+    }
+  }
 
   commands.insert_resource(GpuSim {
     state: state.clone(),
