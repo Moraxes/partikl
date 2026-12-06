@@ -22,6 +22,8 @@ struct VertexOutput {
   @builtin(position) clip: vec4<f32>,
   @location(0) corner: vec2<f32>,
   @location(1) @interpolate(flat) species: u32,
+  // Wydłużenie elipsy (oś główna w promieniach), 1 dla okręgu.
+  @location(2) @interpolate(flat) stretch: f32,
 }
 
 struct RenderParams {
@@ -30,7 +32,12 @@ struct RenderParams {
   analytic_aa: f32,
   lag: f32,
   tick: f32,
+  // Tryb motion blur (`MotionBlur` w `src/gpu/mod.rs`): 0 wyłączony, 1 rozmyte wydłużenie,
+  // 2 akumulacja klatek i 3 wielokrotne próbki (dwa ostatnie na razie jak 0).
+  motion_blur: u32,
 }
+
+const MOTION_BLUR_ELONGATION: u32 = 1u;
 
 // Warstwa cząstki: skrót jej stałego id (PCG) jako głębokość. Stan leży w kolejności komórek siatki,
 // więc bez tego (opaque, wygrywa ostatnia rysowana) cząstka z późniejszej komórki zawsze
@@ -50,10 +57,12 @@ fn vertex(v: Vertex) -> VertexOutput {
   let velocity = p.vel * params.tick;
   var axes = vec2<f32>(params.radius);
   var rot = vec2<f32>(1.0, 0.0);
+  var stretch = 1.0;
   if dot(p.vel, p.vel) > params.velocity_threshold {
     let speed_sq = dot(velocity, velocity);
     let s = log2(2.0 + speed_sq);
     axes = params.radius * vec2<f32>(s, 0.75 / s + 0.25);
+    stretch = s;
     // Połowa kąta jako (sin, cos) bez trygonometrii, patrz `rotation_from_velocity`.
     let len = sqrt(speed_sq);
     var hv: vec2<f32>;
@@ -79,22 +88,36 @@ fn vertex(v: Vertex) -> VertexOutput {
   out.clip = view.clip_from_world * vec4<f32>(world, 0.5 * layer(p.id), 1.0);
   out.corner = corner * pad;
   out.species = p.species;
+  out.stretch = stretch;
   return out;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let color = colors[in.species].rgb;
+  let d = length(in.corner);
+  var coverage: f32;
   if params.analytic_aa > 0.5 {
     // Krycie piksela z odległości od krawędzi okręgu (w jednostkach promienia): pełne w
     // środku, liniowe przejście na szerokość piksela. `fwidth` w jednolitym przepływie.
-    let d = length(in.corner);
     let w = max(fwidth(d), 1.0e-4);
-    let coverage = clamp((1.0 - d) / w + 0.5, 0.0, 1.0);
-    return vec4<f32>(color, coverage);
+    coverage = clamp((1.0 - d) / w + 0.5, 0.0, 1.0);
+  } else {
+    if d > 1.0 {
+      discard;
+    }
+    coverage = 1.0;
   }
-  if dot(in.corner, in.corner) > 1.0 {
-    discard;
+  if params.motion_blur == MOTION_BLUR_ELONGATION {
+    // Miękki zanik od środka elipsy ku krańcom (rozmycie wzdłuż ruchu), tym silniejszy, im
+    // bardziej wydłużona cząstka; krycie dzielone przez wydłużenie, żeby szybka cząstka (większa
+    // powierzchnia) nie była jaśniejsza od wolnej.
+    let w = clamp(in.stretch - 1.0, 0.0, 1.0);
+    let fade = mix(1.0, 1.0 - d * d, w);
+    coverage = coverage * fade / mix(1.0, in.stretch, w);
+  }
+  if params.analytic_aa > 0.5 || params.motion_blur == MOTION_BLUR_ELONGATION {
+    return vec4<f32>(color, coverage);
   }
   return vec4<f32>(color, 1.0);
 }

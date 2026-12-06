@@ -407,6 +407,7 @@ fn apply_render_quality(
   for (_, material) in materials.iter_mut() {
     material.analytic_aa = quality.analytic_aa;
     material.params.analytic_aa = if quality.analytic_aa { 1.0 } else { 0.0 };
+    material.params.motion_blur = quality.motion_blur as u32;
   }
 }
 
@@ -472,6 +473,55 @@ pub struct RenderQuality {
   pub tonemapping: bool,
   /// Krawędź elipsy wygładzona w fragment shaderze (alpha blending); z MSAA wyłączonym.
   pub analytic_aa: bool,
+  /// Rozmycie ruchu; klawisze `` ` ``, 1, 2, 3.
+  pub motion_blur: MotionBlur,
+}
+
+/// Tryb rozmycia ruchu. Wartość liczbowa trafia do shadera (`RenderParams::motion_blur`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum MotionBlur {
+  /// Bez rozmycia (klawisz `` ` ``).
+  #[default]
+  Off = 0,
+  /// Miękki zanik wydłużonej elipsy wzdłuż osi, krycie ~1/wydłużenie (klawisz 1).
+  Elongation = 1,
+  /// Akumulacja klatek: poprzednia klatka z mnożnikiem ~0.8 pod nową (klawisz 2).
+  Accumulation = 2,
+  /// Wielokrotne próbki wzdłuż toru w obrębie taktu (klawisz 3).
+  MultiSample = 3,
+}
+
+impl MotionBlur {
+  /// Tryb przypisany klawiszowi (`Backquote`, `Digit1..3`).
+  pub fn from_key(key: KeyCode) -> Option<MotionBlur> {
+    match key {
+      KeyCode::Backquote => Some(MotionBlur::Off),
+      KeyCode::Digit1 => Some(MotionBlur::Elongation),
+      KeyCode::Digit2 => Some(MotionBlur::Accumulation),
+      KeyCode::Digit3 => Some(MotionBlur::MultiSample),
+      _ => None,
+    }
+  }
+
+  /// Klawisz (do HUD).
+  pub fn key(self) -> &'static str {
+    match self {
+      MotionBlur::Off => "`",
+      MotionBlur::Elongation => "1",
+      MotionBlur::Accumulation => "2",
+      MotionBlur::MultiSample => "3",
+    }
+  }
+
+  pub fn label(self) -> &'static str {
+    match self {
+      MotionBlur::Off => "off",
+      MotionBlur::Elongation => "elongation",
+      MotionBlur::Accumulation => "accumulation",
+      MotionBlur::MultiSample => "multisample",
+    }
+  }
 }
 
 impl Default for RenderQuality {
@@ -481,6 +531,7 @@ impl Default for RenderQuality {
       hdr: false,
       tonemapping: true,
       analytic_aa: false,
+      motion_blur: MotionBlur::Off,
     }
   }
 }
@@ -581,6 +632,7 @@ pub fn spawn_sim(
       analytic_aa: if look.analytic_aa { 1.0 } else { 0.0 },
       lag: 0.0,
       tick: DELTA_TIME as f32,
+      motion_blur: MotionBlur::Off as u32,
     },
     analytic_aa: look.analytic_aa,
   });

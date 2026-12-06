@@ -9,7 +9,8 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowMode};
 
 use crate::args::ProgramArgs;
 use crate::gpu::{
-  RenderQuality, RerollColors, RerollMatrix, RerollState, SIM_SPEED, SamplingCap, Substeps,
+  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollState, SIM_SPEED, SamplingCap,
+  Substeps,
 };
 use crate::options::{RuleSchema, SimOptions, SimState};
 
@@ -104,9 +105,11 @@ pub fn hud_text(
     })
     .collect();
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
+    quality.motion_blur.label(),
+    quality.motion_blur.key(),
   )
 }
 
@@ -204,6 +207,11 @@ pub fn handle_keyboard_input(
   }
   if keyboard.just_pressed(KeyCode::KeyA) {
     quality.analytic_aa = !quality.analytic_aa;
+  }
+  for key in keyboard.get_just_pressed() {
+    if let Some(mode) = MotionBlur::from_key(*key) {
+      quality.motion_blur = mode;
+    }
   }
   if keyboard.just_pressed(KeyCode::KeyC) {
     cap.0 = cap.next();

@@ -448,6 +448,7 @@ fn main() {
             hdr,
             tonemapping,
             analytic_aa,
+            ..RenderQuality::default()
           };
           let offscreen = Offscreen {
             size: TARGET,

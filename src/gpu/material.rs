@@ -5,6 +5,8 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d};
 
+use crate::gpu::MotionBlur;
+
 const SHADER: &str = "embedded://partikl/gpu/shaders/engine/render.wesl";
 
 /// Materiał cząstek: vertex shader czyta stan wprost z bufora (bez encji na cząstkę).
@@ -34,6 +36,8 @@ pub struct RenderParams {
   /// Długość taktu (`DELTA_TIME`): `vel·tick` to przemieszczenie na takt, z którego liczony jest
   /// kształt elipsy.
   pub tick: f32,
+  /// Tryb motion blur jako `MotionBlur as u32`.
+  pub motion_blur: u32,
 }
 
 impl Material2d for ParticleMaterial {
@@ -46,7 +50,8 @@ impl Material2d for ParticleMaterial {
   }
 
   fn alpha_mode(&self) -> AlphaMode2d {
-    if self.analytic_aa {
+    // Rozmyte wydłużenie wymaga krycia z alpha blendingiem także bez wygładzania krawędzi.
+    if self.analytic_aa || self.params.motion_blur == MotionBlur::Elongation as u32 {
       AlphaMode2d::Blend
     } else {
       AlphaMode2d::Opaque

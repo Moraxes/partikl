@@ -306,6 +306,7 @@ fn pause_freezes_interpolation_lag() {
       analytic_aa: 0.0,
       lag: 0.0,
       tick: DELTA_TIME as f32,
+      motion_blur: 0,
     },
     analytic_aa: false,
   });
@@ -415,4 +416,65 @@ fn overlapping_particles_keep_order_regardless_of_buffer_order() {
     order_ab, order_ba,
     "zmiana kolejności w buforze zmieniła kolor na wierzchu: {order_ab:?} vs {order_ba:?}"
   );
+}
+
+/// Rozmyte wydłużenie (motion blur 1): szybka cząstka jest narysowana i nadal wydłużona wzdłuż
+/// ruchu (zapalone piksele szersze w x niż w y), bez paniki w żadnym z trybów.
+#[test]
+fn elongation_blur_draws_fast_particle_stretched_along_motion() {
+  use crate::gpu::headless::Offscreen;
+  let world = Vec2::new(200.0, 120.0);
+  for mode in [
+    MotionBlur::Off,
+    MotionBlur::Elongation,
+    MotionBlur::Accumulation,
+    MotionBlur::MultiSample,
+  ] {
+    let particles = vec![GpuParticle {
+      pos: [0.0, 0.0],
+      vel: [400.0, 0.0],
+      species: 0,
+      id: 0,
+    }];
+    let spec = zero_forces(spec(&mut StdRng::seed_from_u64(1), 2));
+    let size = (world * 2.0).as_uvec2();
+    let Some(mut harness) = Harness::with_render(
+      SimOptions::default(),
+      spec,
+      particles,
+      world,
+      Some(Offscreen {
+        size,
+        quality: RenderQuality {
+          motion_blur: mode,
+          ..RenderQuality::default()
+        },
+        app_colors: false,
+        real_time: false,
+      }),
+    ) else {
+      return;
+    };
+    for _ in 0..6 {
+      harness.update();
+    }
+    let pixels = harness.target_pixels();
+    let (mut min, mut max) = (UVec2::MAX, UVec2::ZERO);
+    for y in 0..size.y {
+      for x in 0..size.x {
+        let i = ((y * size.x + x) * 4) as usize;
+        if pixels[i..i + 3].iter().any(|&c| c > 20) {
+          min = min.min(UVec2::new(x, y));
+          max = max.max(UVec2::new(x, y));
+        }
+      }
+    }
+    assert!(min.x <= max.x, "{mode:?}: cząstka nie jest narysowana");
+    if mode == MotionBlur::Elongation {
+      assert!(
+        max.x - min.x > max.y - min.y,
+        "{mode:?}: kształt nie jest wydłużony wzdłuż ruchu"
+      );
+    }
+  }
 }
