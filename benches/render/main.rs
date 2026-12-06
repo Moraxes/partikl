@@ -28,7 +28,7 @@ use clap::Parser;
 
 use common::{Output, SimArgs, median, nanos, particle_spec, rng};
 use partikl::gpu::headless::{Harness, Offscreen};
-use partikl::gpu::{DEFAULT_MAX_CANDIDATES, RenderQuality};
+use partikl::gpu::{DEFAULT_MAX_CANDIDATES, MotionBlur, RenderQuality};
 use scenes::{Scene, candidates_mean};
 
 /// Świat jak na ekranie 3600×2338 przy skali 2 (jednostki logiczne).
@@ -58,6 +58,9 @@ struct Args {
   /// Analityczne wygładzanie krawędzi w fragment shaderze (alpha blending), z MSAA 1.
   #[arg(long, value_delimiter = ',', default_value = "false")]
   aa: Vec<bool>,
+  /// Tryby motion blur: off, elongation, accumulation, multisample (klawisze ` 1 2 3).
+  #[arg(long, value_delimiter = ',', default_value = "off", value_parser = parse_blur)]
+  blur: Vec<MotionBlur>,
   /// Katalog na zrzuty (PNG, pełny obraz) pierwszej klatki trybu `draw` każdego wariantu.
   #[arg(long)]
   screenshots: Option<PathBuf>,
@@ -124,6 +127,18 @@ struct Args {
   /// Przekazywane przez `cargo bench`; ignorowane.
   #[arg(long, hide = true)]
   bench: bool,
+}
+
+fn parse_blur(s: &str) -> Result<MotionBlur, String> {
+  match s {
+    "off" => Ok(MotionBlur::Off),
+    "elongation" => Ok(MotionBlur::Elongation),
+    "accumulation" => Ok(MotionBlur::Accumulation),
+    "multisample" => Ok(MotionBlur::MultiSample),
+    other => Err(format!(
+      "{other}: off, elongation, accumulation, multisample"
+    )),
+  }
 }
 
 fn msaa(samples: u8) -> Msaa {
@@ -439,106 +454,113 @@ fn main() {
     for &scene in &args.scenes {
       for &samples in &args.msaa {
         for (&hdr, &tonemapping, &analytic_aa) in iproduct(&args.hdr, &args.tonemap, &args.aa) {
-          let state = scene.particles(n, args.types, WORLD, &mut rng(args.seed));
-          let candidates = candidates_mean(&state, WORLD);
-          let mut spec = particle_spec(args.types, args.seed);
-          args.sim.apply_params(&mut spec);
-          let quality = RenderQuality {
-            msaa: msaa(samples),
-            hdr,
-            tonemapping,
-            analytic_aa,
-            ..RenderQuality::default()
-          };
-          let offscreen = Offscreen {
-            size: TARGET,
-            quality,
-            app_colors: false,
-            real_time: args.modes.iter().any(|m| m == "loop"),
-          };
-          let Some(mut harness) =
-            Harness::with_render(options.clone(), spec, state, WORLD, Some(offscreen))
-          else {
-            break 'cases;
-          };
-          harness.set_substeps(args.substeps);
-          harness.step(args.steps);
-          for mode in &args.modes {
-            // Prędkość symulacji na klatkę (tylko `loop`), reszta trybów: brak.
-            let mut speeds: Vec<Option<f32>> = Vec::new();
-            let samples_ns: Vec<u64> = if mode == "loop" {
-              // Pętla jak w aplikacji: rozgrzewka (kompilacja, ułożenie stanu w kolejności siatki),
-              // potem pomiar przez `--loop-seconds`; do pliku trafia ostatnie 65535 klatek.
-              harness.run_loop(Duration::from_secs_f32(args.loop_warmup));
-              let stats = harness.run_loop(Duration::from_secs_f32(args.loop_seconds));
-              let keep = stats.frame_ns.len().min(u16::MAX as usize);
-              let from = stats.frame_ns.len() - keep;
-              speeds = stats.sim_speed[from..].to_vec();
-              stats.frame_ns[from..].to_vec()
-            } else {
-              let mut frame = || {
-                let start = Instant::now();
-                match mode.as_str() {
-                  "draw" => harness.update(),
-                  "draw+step" => harness.step(1),
-                  other => panic!("tryb {other}: draw, draw+step albo loop"),
-                }
-                nanos(start.elapsed())
-              };
-              let times: Vec<u64> = (0..args.warmup + measured).map(|_| frame()).collect();
-              times[args.warmup..].to_vec()
+          for &blur in &args.blur {
+            let state = scene.particles(n, args.types, WORLD, &mut rng(args.seed));
+            let candidates = candidates_mean(&state, WORLD);
+            let mut spec = particle_spec(args.types, args.seed);
+            args.sim.apply_params(&mut spec);
+            let quality = RenderQuality {
+              msaa: msaa(samples),
+              hdr,
+              tonemapping,
+              analytic_aa,
+              motion_blur: blur,
             };
-            let samples_ns = &samples_ns[..];
-            let variant = format!(
-              "msaa{samples} {} {} {} {mode}{}",
-              if hdr { "hdr" } else { "ldr" },
-              if tonemapping { "tm" } else { "raw" },
-              if analytic_aa { "aa" } else { "noaa" },
-              if args.substeps > 1 {
-                format!(" k{}", args.substeps)
+            let offscreen = Offscreen {
+              size: TARGET,
+              quality,
+              app_colors: false,
+              real_time: args.modes.iter().any(|m| m == "loop"),
+            };
+            let Some(mut harness) =
+              Harness::with_render(options.clone(), spec, state, WORLD, Some(offscreen))
+            else {
+              break 'cases;
+            };
+            harness.set_substeps(args.substeps);
+            harness.step(args.steps);
+            for mode in &args.modes {
+              // Prędkość symulacji na klatkę (tylko `loop`), reszta trybów: brak.
+              let mut speeds: Vec<Option<f32>> = Vec::new();
+              let samples_ns: Vec<u64> = if mode == "loop" {
+                // Pętla jak w aplikacji: rozgrzewka (kompilacja, ułożenie stanu w kolejności siatki),
+                // potem pomiar przez `--loop-seconds`; do pliku trafia ostatnie 65535 klatek.
+                harness.run_loop(Duration::from_secs_f32(args.loop_warmup));
+                let stats = harness.run_loop(Duration::from_secs_f32(args.loop_seconds));
+                let keep = stats.frame_ns.len().min(u16::MAX as usize);
+                let from = stats.frame_ns.len() - keep;
+                speeds = stats.sim_speed[from..].to_vec();
+                stats.frame_ns[from..].to_vec()
               } else {
-                String::new()
-              },
-            ) + &args.sim.label();
-            if let (Some(dir), "draw") = (&args.screenshots, mode.as_str()) {
-              save_screenshot(
-                &mut harness,
-                dir,
-                &format!("{n}-{scene}-{}.png", variant.replace(' ', "_")),
+                let mut frame = || {
+                  let start = Instant::now();
+                  match mode.as_str() {
+                    "draw" => harness.update(),
+                    "draw+step" => harness.step(1),
+                    other => panic!("tryb {other}: draw, draw+step albo loop"),
+                  }
+                  nanos(start.elapsed())
+                };
+                let times: Vec<u64> = (0..args.warmup + measured).map(|_| frame()).collect();
+                times[args.warmup..].to_vec()
+              };
+              let samples_ns = &samples_ns[..];
+              let variant = format!(
+                "msaa{samples} {} {} {} {mode}{}",
+                if hdr { "hdr" } else { "ldr" },
+                if tonemapping { "tm" } else { "raw" },
+                if analytic_aa { "aa" } else { "noaa" },
+                if args.substeps > 1 {
+                  format!(" k{}", args.substeps)
+                } else {
+                  String::new()
+                },
+              ) + &args.sim.label()
+                + &if blur == MotionBlur::Off {
+                  String::new()
+                } else {
+                  format!(" blur={}", blur.label())
+                };
+              if let (Some(dir), "draw") = (&args.screenshots, mode.as_str()) {
+                save_screenshot(
+                  &mut harness,
+                  dir,
+                  &format!("{n}-{scene}-{}.png", variant.replace(' ', "_")),
+                );
+              }
+              let rows = samples_ns.len();
+              let batch = RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                  Arc::new(UInt32Array::from(vec![n as u32; rows])) as ArrayRef,
+                  Arc::new(StringArray::from(vec![scene.to_string(); rows])),
+                  Arc::new(StringArray::from(vec![variant.clone(); rows])),
+                  Arc::new(UInt64Array::from(vec![args.seed; rows])),
+                  Arc::new(UInt32Array::from(vec![args.steps as u32; rows])),
+                  Arc::new(Float32Array::from(vec![candidates as f32; rows])),
+                  Arc::new(UInt16Array::from((0..rows as u16).collect::<Vec<_>>())),
+                  Arc::new(UInt64Array::from(samples_ns.to_vec())),
+                  Arc::new(Float32Array::from(if speeds.is_empty() {
+                    vec![None; rows]
+                  } else {
+                    speeds.clone()
+                  })),
+                ],
+              )
+              .unwrap();
+              output.write(&batch);
+              let mut floats: Vec<f64> = samples_ns.iter().map(|&t| t as f64).collect();
+              let frame_ms = median(&mut floats) / 1e6;
+              let speed = if speeds.is_empty() {
+                "-".to_string()
+              } else {
+                let mut s: Vec<f64> = speeds.iter().flatten().map(|&v| v as f64 * 100.0).collect();
+                format!("{:.0}%", median(&mut s))
+              };
+              println!(
+                "{n:>9} {scene:<9} {variant:<26} {candidates:>9.0} {frame_ms:>10.2} {speed:>8}"
               );
             }
-            let rows = samples_ns.len();
-            let batch = RecordBatch::try_new(
-              schema.clone(),
-              vec![
-                Arc::new(UInt32Array::from(vec![n as u32; rows])) as ArrayRef,
-                Arc::new(StringArray::from(vec![scene.to_string(); rows])),
-                Arc::new(StringArray::from(vec![variant.clone(); rows])),
-                Arc::new(UInt64Array::from(vec![args.seed; rows])),
-                Arc::new(UInt32Array::from(vec![args.steps as u32; rows])),
-                Arc::new(Float32Array::from(vec![candidates as f32; rows])),
-                Arc::new(UInt16Array::from((0..rows as u16).collect::<Vec<_>>())),
-                Arc::new(UInt64Array::from(samples_ns.to_vec())),
-                Arc::new(Float32Array::from(if speeds.is_empty() {
-                  vec![None; rows]
-                } else {
-                  speeds.clone()
-                })),
-              ],
-            )
-            .unwrap();
-            output.write(&batch);
-            let mut floats: Vec<f64> = samples_ns.iter().map(|&t| t as f64).collect();
-            let frame_ms = median(&mut floats) / 1e6;
-            let speed = if speeds.is_empty() {
-              "-".to_string()
-            } else {
-              let mut s: Vec<f64> = speeds.iter().flatten().map(|&v| v as f64 * 100.0).collect();
-              format!("{:.0}%", median(&mut s))
-            };
-            println!(
-              "{n:>9} {scene:<9} {variant:<26} {candidates:>9.0} {frame_ms:>10.2} {speed:>8}"
-            );
           }
         }
       }
