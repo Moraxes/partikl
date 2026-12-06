@@ -491,3 +491,20 @@ fn hud_lists_reroll_keys() {
   assert!(text.contains("new particles  T"), "{text}");
   assert!(text.contains("new colors  Y"), "{text}");
 }
+
+/// Backquote, 1, 2 i 3 wybierają tryb rozmycia ruchu.
+#[test]
+fn motion_blur_keys_select_mode() {
+  let mut app = input_app();
+  app.add_systems(Update, handle_keyboard_input);
+  app.update();
+  for (key, mode) in [
+    (KeyCode::Digit1, MotionBlur::Elongation),
+    (KeyCode::Digit2, MotionBlur::Accumulation),
+    (KeyCode::Digit3, MotionBlur::MultiSample),
+    (KeyCode::Backquote, MotionBlur::Off),
+  ] {
+    tap_key(&mut app, key);
+    assert_eq!(app.world().resource::<RenderQuality>().motion_blur, mode);
+  }
+}
