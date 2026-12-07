@@ -263,7 +263,7 @@ fn alignment_pulls_velocity_toward_own_species_neighbours() {
     particle(0, [0.0, 0.0], [10.0, 0.0]),
     particle(1, [10.0, 0.0], [10.0, 20.0]),
     particle(2, [0.0, 10.0], [10.0, -4.0]),
-    // Para poza vision_radius = 25.0 (w INTERACTION_RADIUS = 40.0).
+    // Para poza vision_radius = 25.0 (w zasięgu siatki reach() = 40.0).
     particle(3, [100.0, 0.0], [5.0, 0.0]),
     particle(4, [130.0, 0.0], [5.0, 50.0]),
     // Inny gatunek obok: brak wpływu.
@@ -291,7 +291,7 @@ fn cohesion_pulls_toward_neighbours_within_vision_radius() {
     particle(0, [0.0, 0.0], [0.0, 0.0]),
     particle(1, [10.0, 0.0], [0.0, 0.0]),
     particle(2, [0.0, 20.0], [0.0, 0.0]),
-    // Poza vision_radius = 25.0, choć wewnątrz INTERACTION_RADIUS = 40.0.
+    // Poza vision_radius = 25.0, choć wewnątrz zasięgu siatki reach() = 40.0.
     particle(3, [100.0, 0.0], [0.0, 0.0]),
     particle(4, [130.0, 0.0], [0.0, 0.0]),
     // Para przez szew torusa (WORLD.x = 500): odległość 10.

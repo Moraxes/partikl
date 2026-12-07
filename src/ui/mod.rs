@@ -47,6 +47,9 @@ pub struct MainCamera {
 #[derive(Component)]
 pub struct Hud;
 
+/// Mnożnik promienia oddziaływania na jedno naciśnięcie `]` (`[` dzieli).
+pub const RADIUS_STEP: f32 = 1.25;
+
 /// Font napisów, wbudowany w binarkę (bez katalogu `assets` obok pliku wykonywalnego).
 const HUD_FONT: &[u8] = include_bytes!("../../assets/FiraMono-Regular.ttf");
 
@@ -85,7 +88,8 @@ pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
 
 /// Treść napisów: FPS (`None`, dopóki nie ma średniej), prędkość symulacji w procentach czasu
 /// rzeczywistego (tylko gdy zwalnia poniżej 97%), opcje z klawiszami, próg próbkowania `candidates`,
-/// podkroki `substeps` (tylko gdy K > 1) i klawisze losowania.
+/// podkroki `substeps` (tylko gdy K > 1), promień oddziaływania `radius` (z parametrami) i klawisze
+/// losowania.
 #[allow(clippy::too_many_arguments)]
 pub fn hud_text(
   fps: Option<f64>,
@@ -122,6 +126,10 @@ pub fn hud_text(
     .collect();
   // Parametry faz (losowane klawiszem P, z nową macierzą też R) przy regułach z fazą
   // (swarmalatory).
+  // Promień jądra R = kernel_middle + kernel_width, zmieniany klawiszami `[` `]`.
+  let radius = params.map_or(String::new(), |p| {
+    format!("radius {:.0}  [ ]\n", p.kernel_middle + p.kernel_width)
+  });
   let phases = params
     .filter(|_| schema.fields.iter().any(|f| f.name == "phase"))
     .map_or(String::new(), |p| {
@@ -131,7 +139,7 @@ pub fn hud_text(
       )
     });
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\n{phases}new matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\n{radius}hdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\n{phases}new matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     quality.motion_blur.label(),
@@ -218,6 +226,7 @@ pub fn handle_keyboard_input(
   mut reroll_state: MessageWriter<RerollState>,
   mut reroll_colors: MessageWriter<RerollColors>,
   mut reroll_phases: MessageWriter<RerollPhases>,
+  spec: Option<ResMut<ParticleSpec>>,
 ) {
   if keyboard.just_pressed(KeyCode::Space) {
     let new_state = match state.get() {
@@ -253,6 +262,18 @@ pub fn handle_keyboard_input(
   }
   if keyboard.just_pressed(KeyCode::KeyS) {
     substeps.0 = substeps.next();
+  }
+  // `[` `]`: promień oddziaływania (jądro, wzrok, skala odpychania) razy 1/1.25 albo 1.25; siatka
+  // dopasowuje się sama (`gpu::sync_geometry`).
+  if let Some(mut spec) = spec {
+    for (key, factor) in [
+      (KeyCode::BracketLeft, 1.0 / RADIUS_STEP),
+      (KeyCode::BracketRight, RADIUS_STEP),
+    ] {
+      if keyboard.just_pressed(key) {
+        spec.params = spec.params.with_scaled_radius(factor);
+      }
+    }
   }
   if keyboard.just_pressed(KeyCode::KeyH) {
     for mut visibility in hud.iter_mut() {

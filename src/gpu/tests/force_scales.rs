@@ -184,7 +184,7 @@ fn summary_lines(label: &str, rows: &[Forces], out: &mut String) {
 /// Liczba kandydatów na sąsiadów każdej cząstki na GPU: cząstki w sąsiedztwie
 /// `(2·GRID_REACH + 1)²` komórek siatki silnika (powyżej `DEFAULT_MAX_CANDIDATES` GPU próbkuje).
 pub(super) fn gpu_candidates(state: &[GpuParticle]) -> Vec<u32> {
-  let geo = Geometry::new(MS_WORLD);
+  let geo = Geometry::new(MS_WORLD, RuleParams::default().reach());
   let (nx, ny) = (geo.dims.x as i64, geo.dims.y as i64);
   let cell = |p: &GpuParticle| {
     let c = ((Vec2::from(p.pos) + MS_WORLD * 0.5) / geo.cell_size).floor();

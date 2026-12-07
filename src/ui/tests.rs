@@ -589,3 +589,86 @@ fn blur_scale_keys_change_scale_without_limits() {
   }
   assert!(scale(&app) > before);
 }
+
+/// `]` mnoży promień jądra R = kernel_middle + kernel_width przez 1.25, `[` dzieli; razem z nim
+/// wzrok i skala odpychania, a promienie cząstki zostają. R w granicach [10, `MAX_REACH`].
+#[test]
+fn brackets_scale_the_interaction_radius_within_limits() {
+  let mut app = input_app();
+  app
+    .insert_resource(ParticleSpec::new(Vec::new()))
+    .add_systems(Update, handle_keyboard_input);
+  app.update();
+  let params = |app: &App| app.world().resource::<ParticleSpec>().params;
+  let radius = |p: RuleParams| p.kernel_middle + p.kernel_width;
+  let start = params(&app);
+  let close = |a: f32, b: f32| (a - b).abs() < 1e-3 * b.abs().max(1.0);
+
+  tap_key(&mut app, KeyCode::BracketRight);
+  let up = params(&app);
+  assert!(close(radius(up), radius(start) * RADIUS_STEP), "{up:?}");
+  for (scaled, original) in [
+    (up.kernel_middle, start.kernel_middle),
+    (up.kernel_width, start.kernel_width),
+    (up.vision_radius, start.vision_radius),
+    (up.repulsion_length, start.repulsion_length),
+  ] {
+    assert!(close(scaled, original * RADIUS_STEP), "{up:?}");
+  }
+  assert_eq!(up.separation_radius, start.separation_radius);
+  assert_eq!(up.repulsion_radius, start.repulsion_radius);
+
+  tap_key(&mut app, KeyCode::BracketLeft);
+  assert!(close(radius(params(&app)), radius(start)));
+
+  for _ in 0..40 {
+    tap_key(&mut app, KeyCode::BracketRight);
+  }
+  let top = params(&app);
+  assert!(close(radius(top), crate::config::MAX_REACH), "{top:?}");
+  assert!(top.validate().is_ok(), "{top:?}");
+  for _ in 0..40 {
+    tap_key(&mut app, KeyCode::BracketLeft);
+  }
+  let bottom = params(&app);
+  assert!(
+    close(radius(bottom), crate::config::MIN_SCALED_REACH),
+    "{bottom:?}"
+  );
+  assert!(bottom.validate().is_ok(), "{bottom:?}");
+  assert_eq!(bottom.separation_radius, start.separation_radius);
+}
+
+/// Bez specyfikacji (`ParticleSpec`) klawisze promienia nic nie robią i nie panikują.
+#[test]
+fn brackets_without_spec_do_nothing() {
+  let mut app = input_app();
+  app.add_systems(Update, handle_keyboard_input);
+  tap_key(&mut app, KeyCode::BracketRight);
+  tap_key(&mut app, KeyCode::BracketLeft);
+}
+
+/// Z parametrami HUD pokazuje promień jądra z klawiszami `[` `]`; bez nich linii nie ma.
+#[test]
+fn hud_shows_the_interaction_radius() {
+  let params = RuleParams {
+    kernel_middle: 50.0,
+    kernel_width: 12.0,
+    ..RuleParams::default()
+  };
+  let hud = |params: Option<&RuleParams>| {
+    hud_text(
+      None,
+      None,
+      &builtin_schema(),
+      &SimOptions::default(),
+      &RenderQuality::default(),
+      DEFAULT_MAX_CANDIDATES,
+      1,
+      params,
+    )
+  };
+  let text = hud(Some(&params));
+  assert!(text.contains("radius 62  [ ]"), "{text}");
+  assert!(!hud(None).contains("radius"));
+}

@@ -325,6 +325,7 @@ fn snapshots(args: &Args, dir: &std::path::Path) {
   let n = args.sizes[0];
   let mut spec = particle_spec(args.types, args.seed);
   args.sim.apply_params(&mut spec);
+  let reach = spec.params.reach();
   let initial = Scene::Uniform.particles(n, args.types, WORLD, &mut rng(args.seed));
   let offscreen = Offscreen {
     size: TARGET,
@@ -371,7 +372,7 @@ fn snapshots(args: &Args, dir: &std::path::Path) {
       let s = harness.take_stats().expect("statystyki GPU");
       (s.nan_count, s.max_speed, s.kinetic_energy)
     };
-    let candidates = candidates_mean(&particles, WORLD);
+    let candidates = candidates_mean(&particles, WORLD, reach);
     writeln!(
       csv,
       "{step},{},{},{},{candidates}",
@@ -453,9 +454,9 @@ fn main() {
         for (&hdr, &tonemapping, &analytic_aa) in iproduct(&args.hdr, &args.tonemap, &args.aa) {
           for &blur in &args.blur {
             let state = scene.particles(n, args.types, WORLD, &mut rng(args.seed));
-            let candidates = candidates_mean(&state, WORLD);
             let mut spec = particle_spec(args.types, args.seed);
             args.sim.apply_params(&mut spec);
+            let candidates = candidates_mean(&state, WORLD, spec.params.reach());
             let quality = RenderQuality {
               msaa: msaa(samples),
               hdr,

@@ -71,14 +71,14 @@ impl EngineUniforms {
       num_blocks: g.num_cells().div_ceil(SCAN_BLOCK),
       step_index,
       max_candidates,
-      interaction_radius: INTERACTION_RADIUS,
+      interaction_radius: g.reach,
     }
   }
 }
 
 /// Parametry reguł (promienie, jądro, tarcie…) w osobnym buforze, wspólnym dla wszystkich kroków;
-/// układ jak `RuleParams` w `engine/types.wesl`. Silnik ich nie czyta, więc zmiana reguł nie dotyka
-/// geometrii.
+/// układ jak `RuleParams` w `rules/bindings.wesl`. Silnik czyta z nich tylko zasięg
+/// ([`RuleParams::reach`]): jego zmiana przebudowuje geometrię siatki (`gpu::sync_geometry`).
 ///
 /// Pliki `.ron` ustawiają je w polu `params` (brakujące pola: wartości z `config.rs`). `dt` i
 /// `velocity_threshold` zostają stałe: krok czasowy i próg ruchu dzielą z silnikiem i renderem.
@@ -108,11 +108,37 @@ pub struct RuleParams {
   pub phase_coupling: f32,
   pub natural_frequency: f32,
   pub frequency_spread: f32,
+  pub repulsion_length: f32,
 }
 
 impl RuleParams {
-  /// Czy parametry mają sens fizyczny; zasięg oddziaływania nie może przekraczać zasięgu siatki
-  /// (`INTERACTION_RADIUS`).
+  /// Zasięg oddziaływania: największy z promieni reguł (jądro, wzrok, separacja, odpychanie). Poza
+  /// nim silnik nie podaje sąsiadów; siatka ma komórki o boku co najmniej `reach / GRID_REACH`.
+  pub fn reach(&self) -> f32 {
+    (self.kernel_middle + self.kernel_width)
+      .max(self.vision_radius)
+      .max(self.separation_radius)
+      .max(self.repulsion_radius)
+  }
+
+  /// Promień oddziaływania R = `kernel_middle + kernel_width` przemnożony przez `factor`, z R
+  /// ograniczonym do [`MIN_SCALED_REACH`, `MAX_REACH`]. Razem z jądrem skalują się `vision_radius`
+  /// i `repulsion_length`; promienie cząstki (`separation_radius`, `repulsion_radius`) zostają.
+  pub fn with_scaled_radius(&self, factor: f32) -> RuleParams {
+    let radius = self.kernel_middle + self.kernel_width;
+    let scaled = (radius * factor).clamp(MIN_SCALED_REACH, MAX_REACH);
+    let factor = scaled / radius;
+    RuleParams {
+      kernel_middle: self.kernel_middle * factor,
+      kernel_width: self.kernel_width * factor,
+      vision_radius: (self.vision_radius * factor).min(MAX_REACH),
+      repulsion_length: self.repulsion_length * factor,
+      ..*self
+    }
+  }
+
+  /// Czy parametry mają sens fizyczny; zasięg oddziaływania ([`RuleParams::reach`]) nie może
+  /// przekraczać `MAX_REACH`.
   pub fn validate(&self) -> Result<(), String> {
     let finite = [
       self.repulsion_radius,
@@ -133,6 +159,7 @@ impl RuleParams {
       self.phase_coupling,
       self.natural_frequency,
       self.frequency_spread,
+      self.repulsion_length,
     ];
     if finite.iter().any(|v| !v.is_finite()) {
       return Err("parametry reguł muszą być skończone".into());
@@ -140,22 +167,10 @@ impl RuleParams {
     if self.kernel_width <= 0.0 || self.separation_saturation <= 0.0 {
       return Err("kernel_width i separation_saturation muszą być dodatnie".into());
     }
-    let reach = self.kernel_middle + self.kernel_width;
-    if reach > INTERACTION_RADIUS {
+    let reach = self.reach();
+    if reach > MAX_REACH {
       return Err(format!(
-        "kernel_middle + kernel_width = {reach} przekracza zasięg siatki {INTERACTION_RADIUS} (config::INTERACTION_RADIUS)"
-      ));
-    }
-    let vision_radius = self.vision_radius;
-    if vision_radius > INTERACTION_RADIUS {
-      return Err(format!(
-        "vision_radius = {vision_radius} przekracza zasięg siatki {INTERACTION_RADIUS} (config::INTERACTION_RADIUS)"
-      ));
-    }
-    let separation_radius = self.separation_radius;
-    if separation_radius > INTERACTION_RADIUS {
-      return Err(format!(
-        "separation_radius = {separation_radius} przekracza zasięg siatki {INTERACTION_RADIUS} (config::INTERACTION_RADIUS)"
+        "zasięg oddziaływania {reach} (największy z kernel_middle + kernel_width, vision_radius, separation_radius, repulsion_radius) przekracza {MAX_REACH} (config::MAX_REACH)"
       ));
     }
     Ok(())
@@ -185,6 +200,7 @@ impl Default for RuleParams {
       phase_coupling: PHASE_COUPLING,
       natural_frequency: NATURAL_FREQUENCY,
       frequency_spread: FREQUENCY_SPREAD,
+      repulsion_length: REPULSION_LENGTH,
     }
   }
 }

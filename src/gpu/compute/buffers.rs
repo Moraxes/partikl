@@ -45,7 +45,8 @@ pub fn create(
   queue: Res<RenderQueue>,
 ) {
   let n = sim.num_particles as u64;
-  let cells = sim.geometry.num_cells() as u64;
+  // Komórki z zapasem na każdą geometrię (`MAX_CELLS`): zmiana zasięgu nie tworzy nowych buforów.
+  let cells = MAX_CELLS as u64;
   let storage = |label: &str, size: u64| {
     device.create_buffer(&BufferDescriptor {
       label: Some(label),
