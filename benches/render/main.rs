@@ -471,6 +471,7 @@ fn main() {
               analytic_aa,
               motion_blur: blur,
               blur_scale: partikl::gpu::DEFAULT_BLUR_SCALE,
+              hue_mix: partikl::gpu::DEFAULT_HUE_MIX,
             };
             let offscreen = Offscreen {
               size: TARGET,

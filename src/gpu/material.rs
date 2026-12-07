@@ -44,6 +44,8 @@ pub struct RenderParams {
   pub motion_blur: u32,
   /// Skala rozmycia (`RenderQuality::blur_scale`).
   pub blur_scale: f32,
+  /// Udział odcienia z fazy w kolorze gatunku (`RenderQuality::hue_mix`).
+  pub hue_mix: f32,
   /// Słowo pola odcienia w modelu cząstki (`RuleSchema::hue_word`): przesunięcie odcienia koloru
   /// gatunku; [`NO_HUE`]: sam kolor z palety gatunków.
   pub hue_word: u32,

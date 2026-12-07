@@ -293,21 +293,6 @@ impl Harness {
     self.update();
   }
 
-  /// Podmienia kolory typów (paleta w buforze kolorów) i wysyła je na GPU, bez kroku symulacji.
-  pub fn set_colors(&mut self, colors: &[Color]) {
-    if !self.world().contains_resource::<GpuSim>() {
-      self.update();
-    }
-    let sim = self.world().resource::<GpuSim>().clone();
-    let linear: Vec<LinearRgba> = colors.iter().map(|c| c.to_linear()).collect();
-    self
-      .world()
-      .resource_mut::<Assets<ShaderBuffer>>()
-      .insert(&sim.colors, color_buffer(&linear))
-      .unwrap();
-    self.update();
-  }
-
   /// Błąd kompilacji pipeline'u (np. shadera reguł) kończy test od razu z treścią błędu, zamiast
   /// czekać na kroki do limitu czasu. Przy potokowanym renderze świat renderowania jest w innym
   /// wątku i sprawdzenie jest pomijane.

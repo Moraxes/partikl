@@ -440,6 +440,7 @@ fn apply_render_quality(
     material.params.analytic_aa = if quality.analytic_aa { 1.0 } else { 0.0 };
     material.params.motion_blur = quality.motion_blur as u32;
     material.params.blur_scale = quality.blur_scale;
+    material.params.hue_mix = quality.hue_mix;
   }
 }
 
@@ -519,7 +520,13 @@ pub struct RenderQuality {
   pub motion_blur: MotionBlur,
   /// Skala rozmycia (klawisze `-` i `=`): mnoży wydłużenie w trybie 1 i długość smugi w trybie 2.
   pub blur_scale: f32,
+  /// Udział odcienia z pola `//@hue` (faza) w kolorze gatunku (klawisze `;` i `'`), w [0, 1].
+  pub hue_mix: f32,
 }
+
+/// Domyślny udział odcienia z fazy w kolorze i krok klawiszy `;` `'`.
+pub const DEFAULT_HUE_MIX: f32 = 0.25;
+pub const HUE_MIX_STEP: f32 = 0.05;
 
 /// Domyślna skala rozmycia i krok (mnożnik na naciśnięcie klawisza); skala nie ma ograniczeń.
 pub const DEFAULT_BLUR_SCALE: f32 = 4.0;
@@ -529,6 +536,11 @@ impl RenderQuality {
   /// Skala po `steps` krokach (ujemne: mniejsza); mnożenie, więc zawsze dodatnia.
   pub fn scaled_blur(&self, steps: i32) -> f32 {
     self.blur_scale * BLUR_SCALE_STEP.powi(steps)
+  }
+
+  /// Udział odcienia z fazy po `steps` krokach `HUE_MIX_STEP`, w [0, 1].
+  pub fn stepped_hue_mix(&self, steps: i32) -> f32 {
+    (self.hue_mix + HUE_MIX_STEP * steps as f32).clamp(0.0, 1.0)
   }
 }
 
@@ -584,6 +596,7 @@ impl Default for RenderQuality {
       analytic_aa: false,
       motion_blur: MotionBlur::Elongation,
       blur_scale: DEFAULT_BLUR_SCALE,
+      hue_mix: DEFAULT_HUE_MIX,
     }
   }
 }
@@ -716,6 +729,7 @@ pub fn spawn_sim(
       tick: DELTA_TIME as f32,
       motion_blur: RenderQuality::default().motion_blur as u32,
       blur_scale: DEFAULT_BLUR_SCALE,
+      hue_mix: DEFAULT_HUE_MIX,
       hue_word: schema.hue_word().unwrap_or(NO_HUE),
       model_words: model_stride / 4,
     },

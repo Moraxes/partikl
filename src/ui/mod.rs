@@ -136,12 +136,13 @@ pub fn hud_text(
     )
   });
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\n{radius}hdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\n{phases}new matrix  R\nphase params  T\nphases  Y\n^ zero  R T Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\n{radius}hdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\nphase colour {:.2}  ; '\n{phases}new matrix  R\nphase params  T\nphases  Y\n^ zero  R T Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     quality.motion_blur.label(),
     quality.motion_blur.key(),
     quality.blur_scale,
+    quality.hue_mix,
   )
 }
 
@@ -253,6 +254,12 @@ pub fn handle_keyboard_input(
   for (key, steps) in [(KeyCode::Minus, -1), (KeyCode::Equal, 1)] {
     if keyboard.just_pressed(key) {
       quality.blur_scale = quality.scaled_blur(steps);
+    }
+  }
+  // `;` `'`: udział odcienia z fazy w kolorze gatunku.
+  for (key, steps) in [(KeyCode::Semicolon, -1), (KeyCode::Quote, 1)] {
+    if keyboard.just_pressed(key) {
+      quality.hue_mix = quality.stepped_hue_mix(steps);
     }
   }
   if keyboard.just_pressed(KeyCode::KeyC) {
