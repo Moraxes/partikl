@@ -25,7 +25,7 @@ mod step_budget;
 pub use compute::RuleParams;
 pub use compute::stats::{GpuStats, SimStats};
 pub use compute::timing::{GpuTimings, PassTimes, entries as timing_entries};
-pub use reset::{RerollColors, RerollMatrix, RerollState};
+pub use reset::{RerollColors, RerollMatrix, RerollPhases, RerollState};
 use step_budget::StepBudgetPlugin;
 pub use step_budget::{SIM_SPEED, StepBudget, count_step};
 pub mod headless;

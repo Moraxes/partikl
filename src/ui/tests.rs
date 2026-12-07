@@ -1,5 +1,7 @@
 use super::*;
-use crate::gpu::{DEFAULT_MAX_CANDIDATES, RerollColors, RerollMatrix, RerollState, Substeps};
+use crate::gpu::{
+  DEFAULT_MAX_CANDIDATES, RerollColors, RerollMatrix, RerollPhases, RerollState, Substeps,
+};
 use crate::ui::test_util::*;
 use bevy::camera::{OrthographicProjection, Projection};
 use bevy::input::mouse::MouseScrollUnit;
@@ -452,18 +454,20 @@ fn input_without_window_or_camera_does_not_panic() {
 
 /// Odebrane prośby o losowanie: [macierz, cząstki, kolory].
 #[derive(Resource, Default)]
-struct Rerolls([usize; 3]);
+struct Rerolls([usize; 4]);
 
 fn count_rerolls(
   mut matrix: MessageReader<RerollMatrix>,
   mut state: MessageReader<RerollState>,
   mut colors: MessageReader<RerollColors>,
+  mut phases: MessageReader<RerollPhases>,
   mut seen: ResMut<Rerolls>,
 ) {
   let counts = [
     matrix.read().count(),
     state.read().count(),
     colors.read().count(),
+    phases.read().count(),
   ];
   for (total, count) in seen.0.iter_mut().zip(counts) {
     *total += count;
@@ -471,17 +475,18 @@ fn count_rerolls(
 }
 
 #[test]
-fn r_t_and_y_request_rerolls() {
+fn r_t_y_and_p_request_rerolls() {
   let mut app = input_app();
   app
     .init_resource::<Rerolls>()
     .add_systems(Update, (handle_keyboard_input, count_rerolls).chain());
   for (key, expected) in [
-    // R: nowa macierz i nowe kolory.
-    (KeyCode::KeyR, [1, 0, 1]),
-    (KeyCode::KeyT, [0, 1, 0]),
-    (KeyCode::KeyY, [0, 0, 1]),
-    (KeyCode::KeyB, [0, 0, 0]),
+    // [macierz, cząstki, kolory, fazy]; R: nowa macierz, kolory i fazy.
+    (KeyCode::KeyR, [1, 0, 1, 1]),
+    (KeyCode::KeyT, [0, 1, 0, 0]),
+    (KeyCode::KeyY, [0, 0, 1, 0]),
+    (KeyCode::KeyP, [0, 0, 0, 1]),
+    (KeyCode::KeyB, [0, 0, 0, 0]),
   ] {
     *app.world_mut().resource_mut::<Rerolls>() = Rerolls::default();
     tap_key(&mut app, key);
@@ -489,7 +494,7 @@ fn r_t_and_y_request_rerolls() {
   }
 }
 
-/// Przy regułach z fazą HUD pokazuje parametry faz losowane klawiszem R; przy wbudowanych nie.
+/// Przy regułach z fazą HUD pokazuje parametry faz losowane klawiszem P; przy wbudowanych nie.
 #[test]
 fn hud_shows_phase_params_only_with_phase_rules() {
   let params = RuleParams {
@@ -511,7 +516,7 @@ fn hud_shows_phase_params_only_with_phase_rules() {
     1,
     Some(&params),
   );
-  assert!(text.contains("J 1.00  K -0.75  spread 0.50  R"), "{text}");
+  assert!(text.contains("J 1.00  K -0.75  spread 0.50  P"), "{text}");
   let builtin = hud_text(
     None,
     None,

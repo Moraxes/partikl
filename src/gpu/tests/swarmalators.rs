@@ -116,6 +116,36 @@ fn coupling_sign_decides_local_synchrony() {
   );
 }
 
+/// Losowanie faz (P, R) daje od nowa losowe fazy i nowe parametry faz, bez ruszania pozycji
+/// cząstek i macierzy: po synchronizacji (wszystkie fazy zero) fazy znów pokrywają [0, 1).
+#[test]
+fn reroll_phases_randomizes_phases_and_keeps_particles() {
+  let Some(mut harness) = harness(phase_spec(0.0, 0.0)) else {
+    return;
+  };
+  harness.set_model(vec![0.0f32; N]);
+  let (before, zeros) = harness.run_with_model::<f32>(0);
+  assert!(zeros.iter().all(|&p| p == 0.0));
+  let epoch = harness.world().resource::<GpuSim>().state_epoch;
+  let spec = harness.world().resource::<ParticleSpec>().clone();
+  harness.world().write_message(RerollPhases);
+  let (after, phases) = harness.run_with_model::<f32>(0);
+  assert_eq!(after, before, "pozycje cząstek bez zmian");
+  assert_eq!(harness.world().resource::<GpuSim>().state_epoch, epoch);
+  let rolled = harness.world().resource::<ParticleSpec>();
+  assert_eq!(rolled.flat_matrix(), spec.flat_matrix());
+  assert_ne!(
+    (rolled.params.phase_attraction, rolled.params.phase_coupling),
+    (spec.params.phase_attraction, spec.params.phase_coupling)
+  );
+  let low = phases.iter().filter(|&&p| p < 0.25).count();
+  let high = phases.iter().filter(|&&p| p >= 0.75).count();
+  assert!(
+    phases.iter().all(|p| (0.0..1.0).contains(p)) && low > N / 8 && high > N / 8,
+    "fazy po losowaniu nie pokrywają [0, 1): <0.25: {low}, >=0.75: {high}"
+  );
+}
+
 /// Z `//@hue` cząstki mają kolor z fazy: na obrazie są odcienie z całego koła barw, choć
 /// gatunek jest jeden (paleta testowa jest biała).
 #[test]
