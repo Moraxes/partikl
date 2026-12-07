@@ -37,8 +37,7 @@ struct RenderParams {
   lag: f32,
   tick: f32,
   // Tryb motion blur (`MotionBlur` w `src/gpu/mod.rs`): 0 wyłączony, 1 splot dysku z kernelem
-  // jednoosiowym wzdłuż prędkości,
-  // i 2 akumulacja klatek (cząstki jak przy 0, zanik poprzedniej klatki robi `accumulation.rs`).
+  // jednoosiowym wzdłuż prędkości.
   motion_blur: u32,
   // Skala rozmycia (`RenderQuality::blur_scale`): mnoży długość kernela w trybie 1.
   blur_scale: f32,
