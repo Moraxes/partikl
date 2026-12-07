@@ -477,7 +477,8 @@ fn r_t_and_y_request_rerolls() {
     .init_resource::<Rerolls>()
     .add_systems(Update, (handle_keyboard_input, count_rerolls).chain());
   for (key, expected) in [
-    (KeyCode::KeyR, [1, 0, 0]),
+    // R: nowa macierz i nowe kolory.
+    (KeyCode::KeyR, [1, 0, 1]),
     (KeyCode::KeyT, [0, 1, 0]),
     (KeyCode::KeyY, [0, 0, 1]),
     (KeyCode::KeyB, [0, 0, 0]),
