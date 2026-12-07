@@ -124,12 +124,12 @@ pub fn hud_text(
       )
     })
     .collect();
-  // Parametry faz (losowane klawiszem P, z nową macierzą też R) przy regułach z fazą
-  // (swarmalatory).
   // Promień jądra R = kernel_middle + kernel_width, zmieniany klawiszami `[` `]`.
   let radius = params.map_or(String::new(), |p| {
     format!("radius {:.0}  [ ]\n", p.kernel_middle + p.kernel_width)
   });
+  // Parametry faz (losowane klawiszem P, z nową macierzą też R) przy regułach z fazą
+  // (swarmalatory).
   let phases = params
     .filter(|_| schema.fields.iter().any(|f| f.name == "phase"))
     .map_or(String::new(), |p| {

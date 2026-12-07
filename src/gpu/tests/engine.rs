@@ -104,6 +104,26 @@ fn reach_is_the_largest_rule_radius_and_validate_caps_it() {
   assert!(with(|p| p.phase_pull = f32::INFINITY).validate().is_err());
 }
 
+/// Promień poniżej `MIN_SCALED_REACH` (np. z `.ron`): `[` go nie podnosi do granicy, `]` mnoży
+/// normalnie; przy R ≤ 0 parametry zostają.
+#[test]
+fn scaled_radius_never_moves_against_the_key() {
+  let small = RuleParams {
+    kernel_middle: 3.0,
+    kernel_width: 2.0,
+    ..RuleParams::default()
+  };
+  let radius = |p: RuleParams| p.kernel_middle + p.kernel_width;
+  assert!(radius(small.with_scaled_radius(0.8)) <= 5.0);
+  assert!((radius(small.with_scaled_radius(1.25)) - 6.25).abs() < 1e-4);
+  let degenerate = RuleParams {
+    kernel_middle: -2.0,
+    kernel_width: 2.0,
+    ..RuleParams::default()
+  };
+  assert_eq!(degenerate.with_scaled_radius(1.25), degenerate);
+}
+
 #[test]
 fn deterministic_mode_repeats_bit_for_bit() {
   let options = SimOptions::default();

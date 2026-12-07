@@ -123,11 +123,15 @@ impl RuleParams {
   }
 
   /// Promień oddziaływania R = `kernel_middle + kernel_width` przemnożony przez `factor`, z R
-  /// ograniczonym do [`MIN_SCALED_REACH`, `MAX_REACH`]. Razem z jądrem skalują się `vision_radius`
-  /// i `repulsion_length`; promienie cząstki (`separation_radius`, `repulsion_radius`) zostają.
+  /// ograniczonym do [`MIN_SCALED_REACH`, `MAX_REACH`] (R już poza granicą nie przeskakuje do niej
+  /// wbrew kierunkowi zmiany). Razem z jądrem skalują się `vision_radius` i `repulsion_length`;
+  /// promienie cząstki (`separation_radius`, `repulsion_radius`) zostają. Przy R ≤ 0 bez zmian.
   pub fn with_scaled_radius(&self, factor: f32) -> RuleParams {
     let radius = self.kernel_middle + self.kernel_width;
-    let scaled = (radius * factor).clamp(MIN_SCALED_REACH, MAX_REACH);
+    if radius <= 0.0 {
+      return *self;
+    }
+    let scaled = (radius * factor).clamp(MIN_SCALED_REACH.min(radius), MAX_REACH.max(radius));
     let factor = scaled / radius;
     RuleParams {
       kernel_middle: self.kernel_middle * factor,
