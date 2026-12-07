@@ -79,3 +79,9 @@ fn rate(acc: Acc, species: u32) -> f32 {
 fn advance(phase: f32, acc: Acc, species: u32) -> f32 {
   return fract(phase + rule_params.dt * rate(acc, species));
 }
+
+// Czy faza w ogóle działa na cząstki: przy `phase_pull·phase_attraction` = 0 i `phase_coupling` = 0
+// (domyślnie) człon pary jest 0 (mnożniki par skończone), a sprzężenie zerowe niezależnie od sum.
+fn engaged() -> bool {
+  return rule_params.phase_pull * rule_params.phase_attraction != 0.0 || rule_params.phase_coupling != 0.0;
+}

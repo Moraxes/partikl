@@ -83,10 +83,12 @@ struct RuleSelf {
   coeffs: Coeffs,
   pairs: PairRow,
   phase: f32,
+  // `phase::engaged()`: J·pull ≠ 0 albo K ≠ 0; inaczej człon fazowy pary i sprzężenie są zerowe.
+  phase_on: bool,
 }
 
 fn prepare_self(p: Particle, m: Model) -> RuleSelf {
-  return RuleSelf(load_coeffs(p.species), load_pair_row(p.species), m.phase);
+  return RuleSelf(load_coeffs(p.species), load_pair_row(p.species), m.phase, phase::engaged());
 }
 
 // Akumulatory zachowań (sumy ważone wagą próbkowania).
@@ -108,15 +110,20 @@ fn accum_init() -> RuleAccum {
 // (1 bez próbkowania).
 fn pair_interact(self_p: Particle, other: Neighbour, delta: vec2<f32>, dist_sq: f32, rule_self: RuleSelf, weight: f32, accum: ptr<function, RuleAccum>) {
   let g = nd::pair_geom(delta, dist_sq);
-  let pp = pair_for(rule_self.pairs, other.species);
-  let dphase = phase::delta(rule_self.phase, other.phase, pp);
-  let coeff = coeff_for(rule_self.coeffs, other.species) + phase::coeff_term(dphase, pp);
+  var coeff = coeff_for(rule_self.coeffs, other.species);
+  // Jedna gałąź po fladze liczonej raz na cząstkę: bez fazy (domyślne J = K = 0) pętla nie niesie
+  // jej kodu ani akumulatorów w rejestrach; osobne gałęzie dla cos i sin tego nie dawały.
+  if rule_self.phase_on {
+    let pp = pair_for(rule_self.pairs, other.species);
+    let dphase = phase::delta(rule_self.phase, other.phase, pp);
+    coeff += phase::coeff_term(dphase, pp);
+    (*accum).phase = phase::pair((*accum).phase, g, dphase, weight, pp);
+  }
   (*accum).attraction = attraction::pair((*accum).attraction, g, coeff, weight);
   (*accum).separation = separation::pair((*accum).separation, g, weight);
   if self_p.species == other.species {
     (*accum).flock = flock::pair((*accum).flock, g, delta, other.vel, weight);
   }
-  (*accum).phase = phase::pair((*accum).phase, g, dphase, weight, pp);
   (*accum).overlap = overlap::pair((*accum).overlap, g, weight);
 }
 
