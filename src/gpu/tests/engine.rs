@@ -6,7 +6,7 @@ use super::*;
 fn layout_matches_wgsl() {
   assert_eq!(size_of::<GpuParticle>(), 24);
   assert_eq!(EngineUniforms::min_size().get(), 56);
-  assert_eq!(RuleParams::min_size().get(), 80);
+  assert_eq!(RuleParams::min_size().get(), 84);
 }
 
 #[test]
@@ -31,6 +31,7 @@ fn reach_matches_grid_reach() {
 fn geometry_covers_interaction_radius() {
   let worlds = [
     Vec2::new(500.0, 330.0),
+    Vec2::new(1512.0, 982.0),
     Vec2::new(2560.0, 1440.0),
     Vec2::new(60.0, 60.0),
     // Więcej niż `MAX_CELLS` komórek o bazowym boku: komórki rosną.
@@ -38,21 +39,68 @@ fn geometry_covers_interaction_radius() {
     Vec2::new(20_000.0, 20_000.0),
     Vec2::new(500_000.0, 100.0),
   ];
-  for world in worlds {
-    let g = Geometry::new(world);
-    assert!(g.dims.x >= MIN_CELLS && g.dims.y >= MIN_CELLS);
-    assert!(g.num_cells() <= MAX_CELLS, "{world}: {}", g.dims);
-    if world.x >= 100.0 {
-      assert!(
-        g.cell_size.x * GRID_REACH as f32 >= INTERACTION_RADIUS - 1e-3,
-        "{world}"
-      );
-      assert!(
-        g.cell_size.y * GRID_REACH as f32 >= INTERACTION_RADIUS - 1e-3,
-        "{world}"
-      );
+  for reach in [10.0, RuleParams::default().reach(), 80.0, MAX_REACH] {
+    for world in worlds {
+      let g = Geometry::new(world, reach);
+      assert_eq!(g.reach, reach);
+      assert!(g.dims.x >= MIN_CELLS && g.dims.y >= MIN_CELLS);
+      assert!(g.num_cells() <= MAX_CELLS, "{world}: {}", g.dims);
+      // Bok komórki ≥ reach / GRID_REACH, chyba że oś ma `MIN_CELLS` komórek: wtedy sąsiedztwo
+      // `(2·GRID_REACH + 1)` komórek obejmuje całą oś torusa.
+      for (side, cells) in [(g.cell_size.x, g.dims.x), (g.cell_size.y, g.dims.y)] {
+        assert!(
+          cells == MIN_CELLS || side * GRID_REACH as f32 >= reach - 1e-3,
+          "{world}, reach {reach}: {}",
+          g.dims
+        );
+      }
     }
   }
+}
+
+/// Duży zasięg w małym świecie: najmniej komórek na oś, więc sąsiedztwo pokrywa cały torus.
+#[test]
+fn large_reach_in_a_small_world_covers_the_torus() {
+  let g = Geometry::new(Vec2::new(500.0, 330.0), MAX_REACH);
+  assert_eq!(g.dims, UVec2::splat(MIN_CELLS));
+}
+
+/// Zasięg to największy z promieni reguł; `validate` dopuszcza go do `MAX_REACH`.
+#[test]
+fn reach_is_the_largest_rule_radius_and_validate_caps_it() {
+  let defaults = RuleParams::default();
+  assert_eq!(defaults.reach(), KERNEL_MIDDLE + KERNEL_WIDTH);
+  assert!(defaults.validate().is_ok());
+  let with = |f: fn(&mut RuleParams)| {
+    let mut p = defaults;
+    f(&mut p);
+    p
+  };
+  assert_eq!(with(|p| p.vision_radius = 90.0).reach(), 90.0);
+  assert_eq!(with(|p| p.separation_radius = 55.0).reach(), 55.0);
+  assert_eq!(with(|p| p.repulsion_radius = 45.0).reach(), 45.0);
+  let wide = with(|p| {
+    p.kernel_middle = 60.0;
+    p.kernel_width = 20.0;
+  });
+  assert_eq!(wide.reach(), 80.0);
+  // Powyżej dawnego limitu 40 jest dozwolone, powyżej `MAX_REACH` nie.
+  assert!(wide.validate().is_ok());
+  assert!(
+    with(|p| p.kernel_middle = MAX_REACH - p.kernel_width)
+      .validate()
+      .is_ok()
+  );
+  for too_far in [
+    with(|p| p.kernel_middle = MAX_REACH),
+    with(|p| p.vision_radius = MAX_REACH + 1.0),
+    with(|p| p.separation_radius = MAX_REACH + 1.0),
+    with(|p| p.repulsion_radius = MAX_REACH + 1.0),
+  ] {
+    let error = too_far.validate().unwrap_err();
+    assert!(error.contains("MAX_REACH"), "{error}");
+  }
+  assert!(with(|p| p.repulsion_length = f32::NAN).validate().is_err());
 }
 
 #[test]
@@ -275,6 +323,110 @@ fn reroll_state_replaces_particles_and_recounts_grid() {
   );
 }
 
+/// Jeden gatunek przyciągający się (`c > 0`), bez innych sił: tylko jądro działa na parę.
+fn attracting_pair_spec(kernel_middle: f32, kernel_width: f32) -> ParticleSpec {
+  let mut spec = ParticleSpec::new(vec![Interaction {
+    force_coeffs: vec![100.0],
+  }]);
+  spec.params.kernel_middle = kernel_middle;
+  spec.params.kernel_width = kernel_width;
+  spec.params.repulsion_radius = 0.0;
+  spec.params.friction = 0.0;
+  spec.params.velocity_threshold = 0.0;
+  spec.params.separation_stiffness = 0.0;
+  spec.params.alignment_rate = 0.0;
+  spec.params.cohesion_stiffness = 0.0;
+  spec.params.drive_rate = 0.0;
+  spec
+}
+
+/// Siatka obejmuje zasięg z parametrów: para w odległości 60 przyciąga się przy jądrze 60 ± 20, a
+/// przy domyślnym (zasięg 40) nie widzi się wcale.
+#[test]
+fn grid_follows_kernel_reach_beyond_the_default() {
+  let pair = |id: u32, x: f32| GpuParticle {
+    pos: [x, 0.0],
+    vel: [0.0, 0.0],
+    species: 0,
+    id,
+  };
+  let particles = vec![pair(0, -30.0), pair(1, 30.0)];
+  let run = |spec: ParticleSpec| {
+    Some(Harness::new(SimOptions::default(), spec, particles.clone(), WORLD)?.run(1))
+  };
+  let Some(wide) = run(attracting_pair_spec(60.0, 20.0)) else {
+    return;
+  };
+  assert!(wide[0].vel[0] > 0.0 && wide[1].vel[0] < 0.0, "{wide:?}");
+  let Some(default) = run(attracting_pair_spec(KERNEL_MIDDLE, KERNEL_WIDTH)) else {
+    return;
+  };
+  assert!(default.iter().all(|p| p.vel == [0.0, 0.0]), "{default:?}");
+}
+
+/// Zmiana zasięgu w trakcie (`ParticleSpec`, jak klawisze `[` `]`) przebudowuje siatkę: nowa
+/// geometria, `state_epoch` w górę (przeliczenie histogramu), a krok widzi sąsiadów w nowym zasięgu.
+#[test]
+fn changing_reach_mid_run_rebuilds_the_grid() {
+  let Some((mut harness, spec, _, _)) = stepped_diagnostic_harness(53) else {
+    return;
+  };
+  for (kernel_middle, kernel_width) in [(60.0, 20.0), (KERNEL_MIDDLE, KERNEL_WIDTH), (8.0, 4.0)] {
+    let mut changed = spec.clone();
+    changed.params.kernel_middle = kernel_middle;
+    changed.params.kernel_width = kernel_width;
+    changed.params.vision_radius = changed
+      .params
+      .vision_radius
+      .min(kernel_middle + kernel_width);
+    let reach = changed.params.reach();
+    let epoch = harness.world().resource::<GpuSim>().state_epoch;
+    harness.set_spec(changed.clone());
+    let before = harness.run(0);
+    let sim = harness.world().resource::<GpuSim>().clone();
+    assert_eq!(sim.geometry, Geometry::new(WORLD, reach), "zasięg {reach}");
+    assert!(sim.state_epoch > epoch, "zasięg {reach}: bez przeliczenia");
+    let expected = brute_force_neighbourhoods(&changed, &before, WORLD);
+    let (particles, model) = harness.run_with_model::<DiagnosticModel>(1);
+    let context = format!("zasięg {reach}");
+    assert_invariants(&particles, WORLD, &context);
+    assert_neighbourhoods(&diagnostic_results(&particles, &model), &expected, &context);
+  }
+  // Ta sama wartość zasięgu: bez przebudowy.
+  let epoch = harness.world().resource::<GpuSim>().state_epoch;
+  let mut same = harness.world().resource::<ParticleSpec>().clone();
+  same.params.attraction_scale *= 2.0;
+  harness.set_spec(same);
+  harness.run(0);
+  assert_eq!(harness.world().resource::<GpuSim>().state_epoch, epoch);
+}
+
+/// 100k cząstek z wbudowanymi regułami w świecie aplikacji: zasięg zmieniany w trakcie (większy,
+/// największy, mniejszy) nie psuje stanu.
+#[test]
+fn changing_reach_keeps_invariants_at_scale() {
+  let world = Vec2::new(1512.0, 982.0);
+  let mut rng = StdRng::seed_from_u64(54);
+  let spec = spec(&mut rng, 4);
+  let particles = initial_particles(100_000, 4, world, &mut rng);
+  let Some(mut harness) = Harness::new(SimOptions::default(), spec.clone(), particles, world)
+  else {
+    return;
+  };
+  assert_invariants(&harness.run(10), world, "przed zmianą");
+  let mut params = spec.params;
+  for factor in [2.0, 1e3, 0.1] {
+    params = params.with_scaled_radius(factor);
+    let mut changed = spec.clone();
+    changed.params = params;
+    harness.set_spec(changed);
+    let after = harness.run(10);
+    let reach = harness.world().resource::<GpuSim>().geometry.reach;
+    assert_eq!(reach, params.reach());
+    assert_invariants(&after, world, &format!("zasięg {reach}"));
+  }
+}
+
 #[test]
 fn reroll_matrix_keeps_particles() {
   let Some((mut harness, spec, before, model)) = stepped_diagnostic_harness(52) else {
@@ -409,7 +561,7 @@ fn brute_force_neighbourhoods(
         let dx = wrap(other.pos[0] as f64 - me.pos[0] as f64, world.x as f64);
         let dy = wrap(other.pos[1] as f64 - me.pos[1] as f64, world.y as f64);
         let d = (dx * dx + dy * dy).sqrt();
-        if j == i || d == 0.0 || d > INTERACTION_RADIUS as f64 {
+        if j == i || d == 0.0 || d > spec.params.reach() as f64 {
           continue;
         }
         n.count += 1.0;
@@ -566,7 +718,8 @@ fn engine_finds_neighbours_across_the_world_seam() {
 #[test]
 fn engine_counts_the_same_with_bigger_cells_in_a_large_world() {
   let world = Vec2::new(7680.0, 4320.0);
-  assert!(Geometry::new(world).cell_size.x > INTERACTION_RADIUS / GRID_REACH as f32);
+  let reach = RuleParams::default().reach();
+  assert!(Geometry::new(world, reach).cell_size.x > reach / GRID_REACH as f32);
   let mut rng = StdRng::seed_from_u64(70);
   let spec = spec(&mut rng, 3);
   // Gęsto w pasie, żeby było dość par w zasięgu, i rzadko poza nim.

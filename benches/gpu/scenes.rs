@@ -102,9 +102,9 @@ fn wrap(p: Vec2, world: Vec2) -> Vec2 {
 }
 
 /// Średnia liczba kandydatów na cząstkę (cząstki w sąsiedztwie `(2·GRID_REACH + 1)²` komórek
-/// siatki GPU, z nią samą), przed próbkowaniem: miara gęstości sceny.
-pub fn candidates_mean(particles: &[GpuParticle], world: Vec2) -> f64 {
-  let g = Geometry::new(world);
+/// siatki GPU dla zasięgu `reach`, z nią samą), przed próbkowaniem: miara gęstości sceny.
+pub fn candidates_mean(particles: &[GpuParticle], world: Vec2, reach: f32) -> f64 {
+  let g = Geometry::new(world, reach);
   let (w, h) = (g.dims.x as i32, g.dims.y as i32);
   let cell = |p: &GpuParticle| {
     let c = ((Vec2::from(p.pos) + world / 2.0) / g.cell_size)
@@ -117,14 +117,14 @@ pub fn candidates_mean(particles: &[GpuParticle], world: Vec2) -> f64 {
     let c = cell(p);
     counts[(c.y * w + c.x) as usize] += 1;
   }
-  let reach = GRID_REACH;
+  let span = GRID_REACH;
   let total: u64 = particles
     .iter()
     .map(|p| {
       let c = cell(p);
       let mut sum = 0;
-      for dy in -reach..=reach {
-        for dx in -reach..=reach {
+      for dy in -span..=span {
+        for dx in -span..=span {
           let (x, y) = ((c.x + dx).rem_euclid(w), (c.y + dy).rem_euclid(h));
           sum += counts[(y * w + x) as usize];
         }

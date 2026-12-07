@@ -61,24 +61,28 @@ pub struct GpuParticle {
   pub id: u32,
 }
 
-/// Geometria siatki: komórki o boku co najmniej `INTERACTION_RADIUS / GRID_REACH`, więc
-/// sąsiedztwo `(2·GRID_REACH + 1)²` komórek pokrywa zasięg oddziaływania. W dużym świecie
-/// komórki są większe, żeby było ich najwyżej `MAX_CELLS` (więcej kandydatów na cząstkę,
-/// wynik ten sam).
+/// Geometria siatki: komórki o boku co najmniej `reach / GRID_REACH`, więc sąsiedztwo
+/// `(2·GRID_REACH + 1)²` komórek pokrywa zasięg oddziaływania `reach` ([`RuleParams::reach`]). W
+/// dużym świecie komórki są większe, żeby było ich najwyżej `MAX_CELLS` (więcej kandydatów na
+/// cząstkę, wynik ten sam). W małym świecie (albo przy dużym zasięgu) komórek na oś jest co
+/// najmniej `MIN_CELLS`, czyli sąsiedztwo obejmuje wtedy cały torus.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Geometry {
   pub world: Vec2,
   pub dims: UVec2,
   pub cell_size: Vec2,
+  /// Zasięg oddziaływania: odcięcie sąsiadów w silniku (`EngineUniforms::interaction_radius`).
+  pub reach: f32,
 }
 
 /// Komórek na oś co najmniej `2·GRID_REACH + 1`, żeby sąsiednie komórki się nie powtarzały.
 const MIN_CELLS: u32 = 2 * GRID_REACH as u32 + 1;
-/// Suma prefiksowa obsługuje do 256 bloków po 256 komórek.
+/// Suma prefiksowa obsługuje do 256 bloków po 256 komórek; bufory komórek mają ten rozmiar, więc
+/// zmiana geometrii nie wymaga nowych buforów.
 pub const MAX_CELLS: u32 = 256 * 256;
 
 impl Geometry {
-  pub fn new(world: Vec2) -> Self {
+  pub fn new(world: Vec2, reach: f32) -> Self {
     let dims_for = |side: f32| {
       UVec2::new(
         ((world.x / side).floor() as u32).max(MIN_CELLS),
@@ -87,8 +91,7 @@ impl Geometry {
     };
     // Najmniejszy bok, przy którym komórek jest nie więcej niż `MAX_CELLS`; pętla tylko dla
     // bardzo wydłużonych światów, w których `MIN_CELLS` podbija krótszą oś.
-    let mut side =
-      (INTERACTION_RADIUS / GRID_REACH as f32).max((world.x * world.y / MAX_CELLS as f32).sqrt());
+    let mut side = (reach / GRID_REACH as f32).max((world.x * world.y / MAX_CELLS as f32).sqrt());
     while dims_for(side).element_product() > MAX_CELLS {
       side *= 1.01;
     }
@@ -97,6 +100,7 @@ impl Geometry {
       world,
       dims,
       cell_size: world / dims.as_vec2(),
+      reach,
     }
   }
 
@@ -177,8 +181,9 @@ pub struct GpuSim {
   pub num_particles: u32,
   pub num_types: u32,
   pub geometry: Geometry,
-  /// Zwiększany przy każdym zapisie do `state` z zewnątrz symulacji (podmiana stanu): krok po
-  /// zmianie liczy histogram komórek od zera zamiast brać go z przebiegu sił poprzedniego kroku.
+  /// Zwiększany przy każdym zapisie do `state` z zewnątrz symulacji (podmiana stanu) i przy zmianie
+  /// `geometry`: krok po zmianie liczy histogram komórek od zera zamiast brać go z przebiegu sił
+  /// poprzedniego kroku.
   pub state_epoch: u32,
 }
 
@@ -340,6 +345,14 @@ impl Plugin for GpuPlugin {
         apply_hue
           .run_if(resource_exists::<GpuSim>)
           .run_if(resource_changed::<RuleSchema>),
+      )
+      // W `PostUpdate`: widzi zmiany specyfikacji z `Update` (klawisze, losowanie) w tej samej klatce,
+      // przed ekstrakcją do świata renderowania.
+      .add_systems(
+        PostUpdate,
+        sync_geometry
+          .run_if(resource_exists::<GpuSim>)
+          .run_if(resource_exists_and_changed::<ParticleSpec>),
       )
       .add_plugins((StepBudgetPlugin, reset::ResetPlugin))
       .add_systems(FixedUpdate, count_step.run_if(in_state(SimState::Running)));
@@ -713,11 +726,24 @@ pub fn spawn_sim(
     colors,
     num_particles: n as u32,
     num_types: spec.interactions.len() as u32,
-    geometry: Geometry::new(world),
+    geometry: Geometry::new(world, spec.params.reach()),
     state_epoch: 0,
   });
   commands.insert_resource(palette);
   state
+}
+
+/// Przebudowuje geometrię siatki, gdy zmienił się zasięg oddziaływania w `ParticleSpec`
+/// (klawisze `[` `]`, przeładowanie reguł). Bufory komórek mają rozmiar `MAX_CELLS`, więc wystarczy
+/// nowy `GpuSim`; `state_epoch` wymusza przeliczenie histogramu (cząstki są w komórkach starej
+/// siatki), a `GpuSim` i `ParticleSpec` trafiają do świata renderowania w tej samej klatce.
+fn sync_geometry(spec: Res<ParticleSpec>, mut sim: ResMut<GpuSim>) {
+  let reach = spec.params.reach();
+  if reach == sim.geometry.reach {
+    return;
+  }
+  sim.geometry = Geometry::new(sim.geometry.world, reach);
+  sim.state_epoch += 1;
 }
 
 /// Narożniki quada (dwa trójkąty) w jednostkach promienia cząstki.

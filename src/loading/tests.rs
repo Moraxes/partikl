@@ -83,7 +83,7 @@ fn errors_name_the_file_and_do_not_panic() {
 
   let too_wide = temp_file(
     "wide",
-    "(interactions: [(force_coeffs: [1.0])], params: (kernel_width: 100.0))",
+    "(interactions: [(force_coeffs: [1.0])], params: (kernel_width: 250.0))",
   );
   assert!(matches!(
     load_spec(&too_wide),
@@ -166,6 +166,7 @@ fn current_full_spec_loads_all_rule_params() {
         phase_coupling: -1.5,
         natural_frequency: 0.25,
         frequency_spread: 0.1,
+        repulsion_length: 12.5,
       ),
     )",
   );
@@ -189,6 +190,7 @@ fn current_full_spec_loads_all_rule_params() {
   assert_eq!(spec.params.phase_coupling, -1.5);
   assert_eq!(spec.params.natural_frequency, 0.25);
   assert_eq!(spec.params.frequency_spread, 0.1);
+  assert_eq!(spec.params.repulsion_length, 12.5);
 }
 
 #[test]
@@ -219,8 +221,12 @@ fn param_limits_are_enforced_on_load() {
   for (name, params) in [
     ("zero-width", "kernel_width: 0.0"),
     ("zero-saturation", "separation_saturation: 0.0"),
-    ("vision-too-far", "vision_radius: 100.0"),
-    ("separation-too-far", "separation_radius: 100.0"),
+    // Zasięg ponad `MAX_REACH` (200); poniżej, także ponad dawne 40, jest dozwolony.
+    ("vision-too-far", "vision_radius: 250.0"),
+    ("separation-too-far", "separation_radius: 250.0"),
+    ("repulsion-too-far", "repulsion_radius: 250.0"),
+    ("kernel-too-far", "kernel_middle: 190.0, kernel_width: 20.0"),
+    ("repulsion-length-nan", "repulsion_length: NaN"),
   ] {
     let path = temp_file(
       name,
@@ -231,6 +237,12 @@ fn param_limits_are_enforced_on_load() {
       "{name}: oczekiwano LoadError::Malformed"
     );
   }
+  let wide = temp_file(
+    "kernel-wide",
+    "(interactions: [(force_coeffs: [1.0])], params: (kernel_middle: 60.0, kernel_width: 20.0, vision_radius: 100.0))",
+  );
+  let spec = load_spec(&wide).unwrap();
+  assert_eq!(spec.params.reach(), 100.0);
 }
 
 /// Pusty katalog tymczasowy dla testu `name`.

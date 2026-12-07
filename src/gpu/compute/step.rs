@@ -84,9 +84,10 @@ pub fn plan(
   };
   plan.variant = ForcesVariant::new(&flags, sim.num_types, sim.model_stride > 0);
   plan.deterministic = params.deterministic;
-  // Histogram następnego kroku liczą siły, więc nowe bufory i podmieniony stan (cząstki wskakują w
-  // inne komórki bez przebiegu sił) wymagają przeliczenia od zera. Zapis do istniejącego bufora
-  // (ten sam rozmiar) nie zmienia jego id, więc podmianę zgłasza `GpuSim::state_epoch`. Flaga czeka na krok, który
+  // Histogram następnego kroku liczą siły, więc nowe bufory, podmieniony stan (cząstki wskakują w
+  // inne komórki bez przebiegu sił) i nowa geometria siatki (zmiana zasięgu) wymagają przeliczenia
+  // od zera. Zapis do istniejącego bufora (ten sam rozmiar) nie zmienia jego id, więc podmianę stanu
+  // i geometrii zgłasza `GpuSim::state_epoch`. Flaga czeka na krok, który
   // faktycznie się wykona.
   if buffers.is_changed() || plan.state != Some((state.buffer.id(), sim.state_epoch)) {
     plan.recount = true;

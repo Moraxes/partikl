@@ -262,6 +262,7 @@ fn main() {
       for options in &variants {
         let mut spec = particle_spec(args.types, seed);
         args.sim.apply_params(&mut spec);
+        let reach = spec.params.reach();
         let (state, mut harness, reset_each_rep, step_offset, candidates) =
           if scene == Scene::Evolved && use_state {
             let meta = StateMeta {
@@ -299,7 +300,7 @@ fn main() {
               eprintln!("zapisano stan: {} (rewizja {rev})", path.display());
               (evolved, harness)
             };
-            let candidates = candidates_mean(&state, WORLD);
+            let candidates = candidates_mean(&state, WORLD, reach);
             (state, harness, true, args.steps, candidates)
           } else {
             let state = scene.particles(n, args.types, WORLD, &mut rng(seed));
@@ -312,9 +313,9 @@ fn main() {
             harness.set_substeps(args.substeps);
             let (step_offset, candidates) = if scene == Scene::Evolved {
               harness.step(args.steps);
-              (args.steps, candidates_mean(&harness.run(0), WORLD))
+              (args.steps, candidates_mean(&harness.run(0), WORLD, reach))
             } else {
-              (0, candidates_mean(&state, WORLD))
+              (0, candidates_mean(&state, WORLD, reach))
             };
             (
               state,

@@ -24,6 +24,8 @@ struct RuleParams {
   phase_coupling: f32,
   natural_frequency: f32,
   frequency_spread: f32,
+  // ρ: skala długości odpychania (jednostki świata).
+  repulsion_length: f32,
 }
 
 // Macierz sił `force_matrix[a * T + b]`: siła, z jaką typ `a` działa na typ `b`.

@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 /// Świat jak ekran 4K (świat symulacji = rozmiar ekranu).
 pub(super) const MS_WORLD: Vec2 = Vec2::new(3840.0, 2160.0);
 pub(super) const MS_N: usize = 100_000;
+/// Zasięg oddziaływania wyroczni: domyślne jądro (jak `RuleParams::default().reach()`).
+const MS_REACH: f32 = KERNEL_MIDDLE + KERNEL_WIDTH;
 /// Próbka cząstek na migawkę (sąsiadami są zawsze wszystkie cząstki).
 const SAMPLE: usize = 5_000;
 const EVERY: u64 = 250;
@@ -100,8 +102,8 @@ pub(super) struct Grid {
 
 impl Grid {
   pub(super) fn new(particles: &[GpuParticle]) -> Self {
-    let nx = (MS_WORLD.x / INTERACTION_RADIUS).floor() as usize;
-    let ny = (MS_WORLD.y / INTERACTION_RADIUS).floor() as usize;
+    let nx = (MS_WORLD.x / MS_REACH).floor() as usize;
+    let ny = (MS_WORLD.y / MS_REACH).floor() as usize;
     let mut grid = Grid {
       nx,
       ny,
@@ -152,7 +154,7 @@ impl Grid {
           let dx = wrap(other.pos[0] as f64 - px, MS_WORLD.x as f64);
           let dy = wrap(other.pos[1] as f64 - py, MS_WORLD.y as f64);
           let d = (dx * dx + dy * dy).sqrt();
-          if j != i && d > 0.0 && d <= INTERACTION_RADIUS as f64 {
+          if j != i && d > 0.0 && d <= MS_REACH as f64 {
             f(j, dx, dy, d);
           }
         }

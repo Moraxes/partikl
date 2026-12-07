@@ -9,10 +9,13 @@ pub const VELOCITY_THRESHOLD: f32 = 0.0001;
 pub const KERNEL_MIDDLE: f32 = 30.0;
 /// Szerokość (połowa podstawy) trójkątnego jądra siły oddziaływania.
 pub const KERNEL_WIDTH: f32 = 10.0;
-/// Zasięg oddziaływania: poza nim siła jest zerowa.
-pub const INTERACTION_RADIUS: f32 = KERNEL_MIDDLE + KERNEL_WIDTH;
+/// Największy zasięg oddziaływania (`RuleParams::reach`): poza nim siła jest zerowa, a siatka
+/// dobiera bok komórki do bieżącego zasięgu.
+pub const MAX_REACH: f32 = 200.0;
+/// Najmniejszy promień jądra (`kernel_middle + kernel_width`) ustawiany klawiszami `[` `]`.
+pub const MIN_SCALED_REACH: f32 = 10.0;
 /// Na ile komórek siatki przestrzennej dzieli się zasięg oddziaływania: komórka ma bok
-/// `INTERACTION_RADIUS / GRID_REACH`, a sąsiedztwo to `(2·GRID_REACH + 1)²` komórek. Mniejsze
+/// `reach / GRID_REACH`, a sąsiedztwo to `(2·GRID_REACH + 1)²` komórek. Mniejsze
 /// komórki to mniej kandydatów poza zasięgiem, ale więcej i krótszych przebiegów.
 pub const GRID_REACH: i32 = 2;
 
@@ -53,3 +56,5 @@ pub const PHASE_COUPLING: f32 = 0.0;
 pub const NATURAL_FREQUENCY: f32 = 0.0;
 /// Rozrzut częstości między gatunkami (obr/s): ω gatunku s to `ω + spread·(s/(T−1) − ½)`.
 pub const FREQUENCY_SPREAD: f32 = 0.0;
+/// ρ: skala długości odpychania (jednostki świata); klawisze `[` `]` skalują ją razem z jądrem.
+pub const REPULSION_LENGTH: f32 = 10.0;
