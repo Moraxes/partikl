@@ -9,10 +9,11 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowMode};
 
 use crate::args::ProgramArgs;
 use crate::gpu::{
-  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollState, SIM_SPEED, SamplingCap,
-  Substeps,
+  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollState, RuleParams, SIM_SPEED,
+  SamplingCap, Substeps,
 };
 use crate::options::{RuleSchema, SimOptions, SimState};
+use crate::spec::ParticleSpec;
 
 pub struct UiPlugin;
 
@@ -72,6 +73,7 @@ pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
 /// Treść napisów: FPS (`None`, dopóki nie ma średniej), prędkość symulacji w procentach czasu
 /// rzeczywistego (tylko gdy zwalnia poniżej 97%), opcje z klawiszami, próg próbkowania `candidates`,
 /// podkroki `substeps` (tylko gdy K > 1) i klawisze losowania.
+#[allow(clippy::too_many_arguments)]
 pub fn hud_text(
   fps: Option<f64>,
   speed: Option<f64>,
@@ -80,6 +82,7 @@ pub fn hud_text(
   quality: &RenderQuality,
   candidates: u32,
   substeps: u32,
+  params: Option<&RuleParams>,
 ) -> String {
   let fps = fps.map_or("–".to_string(), |fps| format!("{fps:.0}"));
   let speed = speed
@@ -104,8 +107,17 @@ pub fn hud_text(
       )
     })
     .collect();
+  // Parametry faz (losowane klawiszem R) przy regułach z fazą (swarmalatory).
+  let phases = params
+    .filter(|_| schema.fields.iter().any(|f| f.name == "phase"))
+    .map_or(String::new(), |p| {
+      format!(
+        "J {:.2}  K {:.2}  spread {:.2}  R\n",
+        p.phase_attraction, p.phase_coupling, p.frequency_spread
+      )
+    });
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\nnew matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\nhdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\n{phases}new matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     quality.motion_blur.label(),
@@ -122,6 +134,7 @@ pub fn update_text(
   quality: Res<RenderQuality>,
   cap: Res<SamplingCap>,
   substeps: Res<Substeps>,
+  spec: Res<ParticleSpec>,
   query: Query<Entity, With<Hud>>,
   mut writer: TextUiWriter,
 ) {
@@ -138,6 +151,7 @@ pub fn update_text(
     &quality,
     cap.0,
     substeps.get(),
+    Some(&spec.params),
   );
   let mut current = writer.text(entity, 0);
   // Bez zapisu, gdy bez zmian: zapis oznacza tekst do ponownego układu.

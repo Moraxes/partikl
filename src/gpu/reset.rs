@@ -8,11 +8,13 @@ use std::time::Duration;
 use bevy::color::{Mix, Oklaba};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
+use rand::prelude::*;
 
 use super::{
   GpuSim, Palette, color_buffer, initial_particles, model_buffer, random_colors, state_buffer,
 };
 use crate::args::ProgramArgs;
+use crate::gpu::RuleParams;
 use crate::loading::{LoadError, dump_timestamped_spec, generate_particle_spec};
 use crate::options::{RuleSchema, SimState};
 use crate::spec::{Interaction, ParticleSpec};
@@ -148,15 +150,40 @@ fn advance_matrix_transition(
   }
 }
 
-/// Losuje macierz docelową, od razu ją zapisuje i zaczyna przejście od bieżącej.
+/// Zakresy losowania parametrów faz (swarmalatory) przy nowej macierzy: J, K (1/s) i rozrzut
+/// częstości (obr/s). Obejmują stany z pracy O'Keeffe'a (sync, async, fala fazowa, kliny, aktywny).
+const PHASE_ATTRACTION_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.5;
+const PHASE_COUPLING_RANGE: std::ops::RangeInclusive<f32> = -1.5..=1.5;
+const FREQUENCY_SPREAD_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
+
+/// Parametry z nowymi losowymi parametrami faz (J, K, rozrzut częstości); pozostałe bez zmian.
+/// Wbudowane reguły faz nie czytają, więc dla nich to nic nie zmienia.
+pub(super) fn random_phase_params(params: RuleParams, rng: &mut impl Rng) -> RuleParams {
+  RuleParams {
+    phase_attraction: rng.random_range(PHASE_ATTRACTION_RANGE),
+    phase_coupling: rng.random_range(PHASE_COUPLING_RANGE),
+    frequency_spread: rng.random_range(FREQUENCY_SPREAD_RANGE),
+    ..params
+  }
+}
+
+/// Losuje macierz docelową, od razu ją zapisuje i zaczyna przejście od bieżącej. Parametry faz
+/// (swarmalatory) losuje i ustawia od razu, bez przejścia.
 fn start_matrix_transition(
   args: Option<Res<ProgramArgs>>,
-  spec: Res<ParticleSpec>,
+  mut spec: ResMut<ParticleSpec>,
   mut transition: ResMut<MatrixTransition>,
 ) {
+  let mut rng = rand::rng();
+  let params = random_phase_params(spec.params, &mut rng);
+  info!(
+    "parametry faz: phase_attraction={:.2} phase_coupling={:.2} frequency_spread={:.2}",
+    params.phase_attraction, params.phase_coupling, params.frequency_spread
+  );
+  spec.params = params;
   let target = ParticleSpec {
-    params: spec.params,
-    ..generate_particle_spec(&mut rand::rng(), spec.interactions.len())
+    params,
+    ..generate_particle_spec(&mut rng, spec.interactions.len())
   };
   match dump_rolled(Path::new(""), args.as_deref(), &target) {
     Ok(Some(path)) => info!("nowa macierz zapisana w {}", path.display()),
