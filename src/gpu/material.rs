@@ -18,6 +18,10 @@ pub struct ParticleMaterial {
   pub colors: Handle<ShaderBuffer>,
   #[uniform(2)]
   pub params: RenderParams,
+  /// Model cząstek (`GpuSim::model`, słowa 4 B w kolejności `particles`); render czyta z niego
+  /// tylko pole odcienia (`RenderParams::hue_word`).
+  #[storage(3, read_only)]
+  pub model: Handle<ShaderBuffer>,
   /// Jak `params.analytic_aa`; wybiera tryb mieszania materiału.
   pub analytic_aa: bool,
 }
@@ -40,7 +44,15 @@ pub struct RenderParams {
   pub motion_blur: u32,
   /// Skala rozmycia (`RenderQuality::blur_scale`).
   pub blur_scale: f32,
+  /// Słowo pola odcienia w modelu cząstki (`RuleSchema::hue_word`); [`NO_HUE`]: kolor z palety
+  /// gatunków.
+  pub hue_word: u32,
+  /// Słowa 4 B modelu na cząstkę (`model_stride / 4`).
+  pub model_words: u32,
 }
+
+/// `RenderParams::hue_word` bez pola odcienia.
+pub const NO_HUE: u32 = u32::MAX;
 
 impl Material2d for ParticleMaterial {
   fn vertex_shader() -> ShaderRef {

@@ -162,6 +162,10 @@ fn current_full_spec_loads_all_rule_params() {
         target_speed: 30.0,
         drive_rate: 0.5,
         fov_cos: 0.5,
+        phase_attraction: 0.7,
+        phase_coupling: -1.5,
+        natural_frequency: 0.25,
+        frequency_spread: 0.1,
       ),
     )",
   );
@@ -181,6 +185,10 @@ fn current_full_spec_loads_all_rule_params() {
   assert_eq!(spec.params.target_speed, 30.0);
   assert_eq!(spec.params.drive_rate, 0.5);
   assert_eq!(spec.params.fov_cos, 0.5);
+  assert_eq!(spec.params.phase_attraction, 0.7);
+  assert_eq!(spec.params.phase_coupling, -1.5);
+  assert_eq!(spec.params.natural_frequency, 0.25);
+  assert_eq!(spec.params.frequency_spread, 0.1);
 }
 
 #[test]

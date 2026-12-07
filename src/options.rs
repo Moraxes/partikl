@@ -14,6 +14,7 @@ use bevy::prelude::*;
 const RESERVED_KEYS: [char; 9] = ['A', 'B', 'C', 'F', 'H', 'R', 'S', 'T', 'Y'];
 const DIRECTIVE: &str = "//@option";
 const FIELD_DIRECTIVE: &str = "//@field";
+const HUE_DIRECTIVE: &str = "//@hue";
 /// Pola `shared` mieszczą się w jednym słowie 4 B dołączonym do sąsiada w pętli sił (większe wymagają
 /// planera pamięci z M3).
 pub const MAX_SHARED_BYTES: u32 = 4;
@@ -104,6 +105,16 @@ impl FieldType {
   }
 }
 
+/// Wartość pola modelu na starcie i po losowaniu cząstek.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldInit {
+  /// Zero (domyślnie).
+  #[default]
+  Zero,
+  /// Losowa z [0, 1), osobno dla każdej cząstki (`init=random`, tylko `f32`).
+  Random,
+}
+
 /// Pole modelu cząstki zadeklarowane przez reguły (`//@field`). Pola `shared` czytają też sąsiedzi
 /// (silnik kopiuje je w scatterze do danych sąsiada), `private` tylko cząstka w całkowaniu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +122,7 @@ pub struct ModelField {
   pub name: String,
   pub ty: FieldType,
   pub shared: bool,
+  pub init: FieldInit,
 }
 
 /// Opcje i pola modelu zadeklarowane przez moduł reguł; zasób odświeżany przy zmianie źródła reguł.
@@ -118,6 +130,9 @@ pub struct ModelField {
 pub struct RuleSchema {
   pub options: Vec<OptionDecl>,
   pub fields: Vec<ModelField>,
+  /// Pole `f32` modelu, z którego render bierze odcień cząstki (`//@hue nazwa`, odcień to część
+  /// ułamkowa wartości); bez dyrektywy kolor jest z palety gatunków.
+  pub hue: Option<String>,
 }
 
 fn is_identifier(text: &str) -> bool {
@@ -172,10 +187,38 @@ impl RuleSchema {
       }
       options.push(option);
     }
-    Ok(RuleSchema { options, fields })
+    let mut hue: Option<String> = None;
+    for line in source
+      .lines()
+      .map(str::trim)
+      .filter_map(|line| line.strip_prefix(HUE_DIRECTIVE))
+    {
+      let name = line.trim();
+      if hue.is_some() {
+        return Err(format!("{HUE_DIRECTIVE} zadeklarowane dwa razy"));
+      }
+      match fields.iter().find(|f| f.name == name) {
+        None => {
+          return Err(format!(
+            "{HUE_DIRECTIVE} {name}: brak pola `{name}` (`{FIELD_DIRECTIVE}`)"
+          ));
+        }
+        Some(field) if field.ty != FieldType::F32 => {
+          return Err(format!(
+            "{HUE_DIRECTIVE} {name}: pole odcienia musi mieć typ f32"
+          ));
+        }
+        Some(_) => hue = Some(name.to_string()),
+      }
+    }
+    Ok(RuleSchema {
+      options,
+      fields,
+      hue,
+    })
   }
 
-  /// Pole modelu: `nazwa: typ [shared]`.
+  /// Pole modelu: `nazwa: typ [shared] [init=random]`.
   fn parse_field(line: &str) -> Result<ModelField, String> {
     let (name, rest) = line.split_once(':').ok_or("brak `:` przed typem")?;
     let name = name.trim();
@@ -187,18 +230,28 @@ impl RuleSchema {
       .next()
       .and_then(FieldType::parse)
       .ok_or("typ pola: f32, u32, i32 albo vec2f")?;
-    let shared = match words.next() {
-      None => false,
-      Some("shared") => true,
-      Some(other) => return Err(format!("nieznany znacznik `{other}` (jest `shared`)")),
-    };
-    if words.next().is_some() {
-      return Err("za dużo słów".into());
+    let mut shared = false;
+    let mut init = None;
+    for word in words {
+      match word {
+        "shared" if !shared => shared = true,
+        "init=random" if init.is_none() => init = Some(FieldInit::Random),
+        "shared" | "init=random" => return Err(format!("`{word}` podane dwa razy")),
+        other => {
+          return Err(format!(
+            "nieznany znacznik `{other}` (są `shared` i `init=random`)"
+          ));
+        }
+      }
+    }
+    if init == Some(FieldInit::Random) && ty != FieldType::F32 {
+      return Err("`init=random` tylko dla pól f32".into());
     }
     Ok(ModelField {
       name: name.to_string(),
       ty,
       shared,
+      init: init.unwrap_or_default(),
     })
   }
 
@@ -206,13 +259,33 @@ impl RuleSchema {
   /// kolei, wyrównane, rozmiar zaokrąglony do największego wyrównania); tyle bajtów na cząstkę mają
   /// bufory modelu.
   pub fn model_stride(&self) -> u32 {
-    let mut offset = 0u32;
-    let mut align = 4u32;
-    for field in &self.fields {
-      offset = offset.next_multiple_of(field.ty.align()) + field.ty.size();
-      align = align.max(field.ty.align());
-    }
-    offset.next_multiple_of(align)
+    let end = self
+      .field_offsets()
+      .zip(&self.fields)
+      .map(|(offset, field)| offset + field.ty.size())
+      .last()
+      .unwrap_or(0);
+    let align = self.fields.iter().map(|f| f.ty.align()).fold(4, u32::max);
+    end.next_multiple_of(align)
+  }
+
+  /// Offsety pól w strukturze modelu (bajty, układ WGSL), w kolejności `fields`.
+  pub fn field_offsets(&self) -> impl Iterator<Item = u32> + '_ {
+    self.fields.iter().scan(0u32, |end, field| {
+      let offset = end.next_multiple_of(field.ty.align());
+      *end = offset + field.ty.size();
+      Some(offset)
+    })
+  }
+
+  /// Offset pola odcienia (`//@hue`) w słowach 4 B struktury modelu.
+  pub fn hue_word(&self) -> Option<u32> {
+    let hue = self.hue.as_ref()?;
+    self
+      .field_offsets()
+      .zip(&self.fields)
+      .find(|(_, field)| &field.name == hue)
+      .map(|(offset, _)| offset / 4)
   }
 
   /// Bajty pól `shared`.

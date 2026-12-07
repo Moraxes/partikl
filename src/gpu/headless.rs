@@ -104,6 +104,18 @@ impl Harness {
     Self::create(rules, options, spec, particles, world, None)
   }
 
+  /// Jak `with_rules`, ale z kamerą rysującą do obrazu (jak `with_render`).
+  pub fn with_rules_render(
+    rules: RuleSource,
+    options: SimOptions,
+    spec: ParticleSpec,
+    particles: Vec<GpuParticle>,
+    world: Vec2,
+    offscreen: Offscreen,
+  ) -> Option<Harness> {
+    Self::create(rules, options, spec, particles, world, Some(offscreen))
+  }
+
   fn create(
     rules: RuleSource,
     options: SimOptions,
@@ -456,6 +468,11 @@ impl Harness {
   ) -> Vec<u8> {
     let deadline = Instant::now() + Duration::from_secs(120);
     let slot: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
+    // `GpuSim` powstaje w pierwszej klatce (odczyt bez kroków tuż po utworzeniu harnessu).
+    while !self.world().contains_resource::<GpuSim>() {
+      assert!(Instant::now() < deadline, "brak symulacji GPU");
+      self.update();
+    }
     let handle = buffer(self.world().resource::<GpuSim>());
     self
       .world()
@@ -581,6 +598,8 @@ fn spawn_test_sim(
     &schema,
     world,
     look,
+    // Losowe pola modelu (`init=random`) powtarzalne w testach.
+    &mut StdRng::seed_from_u64(13),
   );
   if let Some(Offscreen { size, quality, .. }) = initial.2 {
     let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);

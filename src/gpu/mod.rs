@@ -36,8 +36,8 @@ pub use rules::{RuleFlags, RuleSource};
 
 use crate::args::ProgramArgs;
 use crate::config::*;
-use crate::gpu::material::RenderParams;
-use crate::options::{RuleSchema, SimOptions, SimState};
+use crate::gpu::material::{NO_HUE, RenderParams};
+use crate::options::{FieldInit, RuleSchema, SimOptions, SimState};
 use crate::screen::ScreenSize;
 use crate::spec::ParticleSpec;
 use crate::ui::MainCamera;
@@ -335,6 +335,12 @@ impl Plugin for GpuPlugin {
         Update,
         update_interpolation.run_if(resource_exists::<GpuSim>),
       )
+      .add_systems(
+        Update,
+        apply_hue
+          .run_if(resource_exists::<GpuSim>)
+          .run_if(resource_changed::<RuleSchema>),
+      )
       .add_plugins((StepBudgetPlugin, reset::ResetPlugin))
       .add_systems(FixedUpdate, count_step.run_if(in_state(SimState::Running)));
   }
@@ -422,6 +428,15 @@ fn apply_render_quality(
   }
 }
 
+/// Źródło koloru cząstek z reguł: pole odcienia (`//@hue`) albo paleta gatunków. Odświeżane przy
+/// przeładowaniu reguł (pola modelu, a więc i offsety, się wtedy nie zmieniają).
+fn apply_hue(schema: Res<RuleSchema>, mut materials: ResMut<Assets<ParticleMaterial>>) {
+  let hue_word = schema.hue_word().unwrap_or(NO_HUE);
+  for (_, material) in materials.iter_mut() {
+    material.params.hue_word = hue_word;
+  }
+}
+
 #[allow(clippy::too_many_arguments)] // parametry systemu Bevy
 fn init_gpu(
   mut commands: Commands,
@@ -464,6 +479,7 @@ fn init_gpu(
     &schema,
     world,
     look,
+    &mut rng,
   );
 
   spawn_camera(&mut commands, None, ScalingMode::WindowSize, &quality);
@@ -608,11 +624,30 @@ fn state_buffer(particles: Vec<GpuParticle>) -> ShaderBuffer {
   ShaderBuffer::new(particles, RenderAssetUsages::RENDER_WORLD)
 }
 
-/// Wyzerowany model `n` cząstek. Przy pustym modelu (`stride == 0`) to bufor dummy 4 B dla
-/// wspólnego układu bind group.
-fn model_buffer(n: usize, stride: u32) -> ShaderBuffer {
-  let words = (n * stride as usize / 4).max(1);
-  ShaderBuffer::new(vec![0u32; words], RenderAssetUsages::RENDER_WORLD)
+/// Model `n` cząstek: pola z `init=random` losowe z [0, 1), reszta wyzerowana. Przy pustym modelu
+/// (`model_stride == 0`) to bufor dummy 4 B dla wspólnego układu bind group.
+fn model_buffer(n: usize, schema: &RuleSchema, rng: &mut impl Rng) -> ShaderBuffer {
+  ShaderBuffer::new(model_words(n, schema, rng), RenderAssetUsages::RENDER_WORLD)
+}
+
+/// Słowa bufora modelu (patrz [`model_buffer`]).
+fn model_words(n: usize, schema: &RuleSchema, rng: &mut impl Rng) -> Vec<u32> {
+  let stride = (schema.model_stride() / 4) as usize;
+  let mut words = vec![0u32; (n * stride).max(1)];
+  let random: Vec<usize> = schema
+    .field_offsets()
+    .zip(&schema.fields)
+    .filter(|(_, field)| field.init == FieldInit::Random)
+    .map(|(offset, _)| (offset / 4) as usize)
+    .collect();
+  if !random.is_empty() {
+    for particle in words.chunks_exact_mut(stride) {
+      for &word in &random {
+        particle[word] = rng.random::<f32>().to_bits();
+      }
+    }
+  }
+  words
 }
 
 /// Bufor kolorów typów (liniowe RGBA).
@@ -634,11 +669,12 @@ pub fn spawn_sim(
   schema: &RuleSchema,
   world: Vec2,
   look: ParticleLook,
+  rng: &mut impl Rng,
 ) -> Handle<ShaderBuffer> {
   let n = particles.len();
   let state = buffers.add(state_buffer(particles));
   let model_stride = schema.model_stride();
-  let model = buffers.add(model_buffer(n, model_stride));
+  let model = buffers.add(model_buffer(n, schema, rng));
   let palette = Palette::new(look.colors);
   let colors = buffers.add(color_buffer(&palette.0));
 
@@ -650,6 +686,7 @@ pub fn spawn_sim(
   let material = materials.add(ParticleMaterial {
     particles: state.clone(),
     colors: colors.clone(),
+    model: model.clone(),
     params: RenderParams {
       radius: look.size,
       velocity_threshold: VELOCITY_THRESHOLD,
@@ -658,6 +695,8 @@ pub fn spawn_sim(
       tick: DELTA_TIME as f32,
       motion_blur: RenderQuality::default().motion_blur as u32,
       blur_scale: DEFAULT_BLUR_SCALE,
+      hue_word: schema.hue_word().unwrap_or(NO_HUE),
+      model_words: model_stride / 4,
     },
     analytic_aa: look.analytic_aa,
   });
