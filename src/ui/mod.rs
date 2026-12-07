@@ -131,8 +131,8 @@ pub fn hud_text(
   // Parametry faz (losowane klawiszem T).
   let phases = params.map_or(String::new(), |p| {
     format!(
-      "J {:.2}  K {:.2}  spread {:.2}\n",
-      p.phase_attraction, p.phase_coupling, p.frequency_spread
+      "J {:.2}  K {:.2}  ω {:.2}  spread {:.2}\n",
+      p.phase_attraction, p.phase_coupling, p.natural_frequency, p.frequency_spread
     )
   });
   format!(

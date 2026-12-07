@@ -589,6 +589,7 @@ fn hud_shows_phase_params() {
   let params = RuleParams {
     phase_attraction: 1.0,
     phase_coupling: -0.75,
+    natural_frequency: 0.25,
     frequency_spread: 0.5,
     ..RuleParams::default()
   };
@@ -602,7 +603,10 @@ fn hud_shows_phase_params() {
     1,
     Some(&params),
   );
-  assert!(text.contains("J 1.00  K -0.75  spread 0.50"), "{text}");
+  assert!(
+    text.contains("J 1.00  K -0.75  ω 0.25  spread 0.50"),
+    "{text}"
+  );
 }
 
 #[test]

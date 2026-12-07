@@ -178,28 +178,31 @@ fn advance_matrix_transition(
   }
 }
 
-/// Zakresy losowania parametrów faz (swarmalatory): J, K (1/s) i rozrzut
+/// Zakresy losowania parametrów faz (swarmalatory): J, K (1/s), częstość własna ω i rozrzut
 /// częstości (obr/s). Obejmują stany z pracy O'Keeffe'a (sync, async, fala fazowa, kliny, aktywny);
 /// przy `phase_pull` = 300 człon fazowy sięga ±900, ponad typowe ±500 macierzy.
 const PHASE_ATTRACTION_RANGE: std::ops::RangeInclusive<f32> = -1.0..=3.0;
 const PHASE_COUPLING_RANGE: std::ops::RangeInclusive<f32> = -1.5..=1.5;
+const NATURAL_FREQUENCY_RANGE: std::ops::RangeInclusive<f32> = -0.5..=0.5;
 const FREQUENCY_SPREAD_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
 
-/// Parametry z nowymi losowymi parametrami faz (J, K, rozrzut częstości); pozostałe bez zmian.
+/// Parametry z nowymi losowymi parametrami faz (J, K, ω, rozrzut częstości); pozostałe bez zmian.
 pub(super) fn random_phase_params(params: RuleParams, rng: &mut impl Rng) -> RuleParams {
   RuleParams {
     phase_attraction: rng.random_range(PHASE_ATTRACTION_RANGE),
     phase_coupling: rng.random_range(PHASE_COUPLING_RANGE),
+    natural_frequency: rng.random_range(NATURAL_FREQUENCY_RANGE),
     frequency_spread: rng.random_range(FREQUENCY_SPREAD_RANGE),
     ..params
   }
 }
 
-/// Parametry z wyzerowanymi parametrami faz (J, K, rozrzut częstości); pozostałe bez zmian.
+/// Parametry z wyzerowanymi parametrami faz (J, K, ω, rozrzut częstości); pozostałe bez zmian.
 pub(super) fn zero_phase_params(params: RuleParams) -> RuleParams {
   RuleParams {
     phase_attraction: 0.0,
     phase_coupling: 0.0,
+    natural_frequency: 0.0,
     frequency_spread: 0.0,
     ..params
   }
@@ -220,8 +223,11 @@ fn reroll_phase_params(
     random_phase_params(spec.params, &mut rand::rng())
   };
   info!(
-    "parametry faz: phase_attraction={:.2} phase_coupling={:.2} frequency_spread={:.2}",
-    params.phase_attraction, params.phase_coupling, params.frequency_spread
+    "parametry faz: phase_attraction={:.2} phase_coupling={:.2} natural_frequency={:.2} frequency_spread={:.2}",
+    params.phase_attraction,
+    params.phase_coupling,
+    params.natural_frequency,
+    params.frequency_spread
   );
   spec.params = params;
 }

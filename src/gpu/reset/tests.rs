@@ -83,6 +83,7 @@ fn assert_only_phase_params_changed(app: &App, before: RuleParams) {
     RuleParams {
       phase_attraction: before.phase_attraction,
       phase_coupling: before.phase_coupling,
+      natural_frequency: before.natural_frequency,
       frequency_spread: before.frequency_spread,
       ..after
     },
@@ -100,7 +101,7 @@ fn assert_only_phase_params_changed(app: &App, before: RuleParams) {
 fn random_phase_params_stay_in_range_and_keep_the_rest() {
   let base = RuleParams {
     friction: 0.25,
-    natural_frequency: 0.3,
+    kernel_middle: 0.3,
     ..RuleParams::default()
   };
   let mut rng = rand::rngs::StdRng::seed_from_u64(4);
@@ -109,8 +110,9 @@ fn random_phase_params_stay_in_range_and_keep_the_rest() {
     let p = random_phase_params(base, &mut rng);
     assert!(PHASE_ATTRACTION_RANGE.contains(&p.phase_attraction));
     assert!(PHASE_COUPLING_RANGE.contains(&p.phase_coupling));
+    assert!(NATURAL_FREQUENCY_RANGE.contains(&p.natural_frequency));
     assert!(FREQUENCY_SPREAD_RANGE.contains(&p.frequency_spread));
-    assert_eq!((p.friction, p.natural_frequency), (0.25, 0.3));
+    assert_eq!((p.friction, p.kernel_middle), (0.25, 0.3));
     j_min = j_min.min(p.phase_attraction);
     j_max = j_max.max(p.phase_attraction);
   }
@@ -137,7 +139,7 @@ fn reroll_phase_params_changes_only_phase_params_at_once() {
   assert_eq!(matrix(&app), from);
 }
 
-/// Ctrl+T: parametry faz (J, K, rozrzut) na zero od razu, reszta parametrów i macierz bez zmian.
+/// Ctrl+T: parametry faz (J, K, ω, rozrzut) na zero od razu, reszta parametrów i macierz bez zmian.
 #[test]
 fn zero_phase_params_zero_only_phase_params_at_once() {
   let mut app = app();
@@ -157,9 +159,10 @@ fn zero_phase_params_zero_only_phase_params_at_once() {
     (
       after.phase_attraction,
       after.phase_coupling,
+      after.natural_frequency,
       after.frequency_spread
     ),
-    (0.0, 0.0, 0.0)
+    (0.0, 0.0, 0.0, 0.0)
   );
   assert_eq!(after, zero_phase_params(before));
   assert_eq!(after.friction, before.friction);
