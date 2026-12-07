@@ -49,21 +49,54 @@ struct RenderParams {
 }
 
 const NO_HUE: u32 = 0xffffffffu;
-// Nasycenie i jasność koloru z odcienia (HSV, przestrzeń sRGB).
-const HUE_SATURATION: f32 = 0.75;
-const HUE_VALUE: f32 = 1.0;
+// Udział odcienia z fazy w kolorze (mieszanie w OKLab ze zachowaną jasnością gatunku): 0 to sam kolor
+// gatunku, 1 to w pełni odcień z fazy.
+const HUE_MIX: f32 = 0.25;
+// Chroma koloru docelowego dla gatunków prawie szarych (wtedy sam odcień z fazy byłby niewidoczny).
+const HUE_MIN_CHROMA: f32 = 0.12;
+const TAU: f32 = 6.2831853;
 
-// Kolor cząstki `index`: odcień z pola modelu (część ułamkowa wartości to pełne koło barw) albo
-// kolor gatunku z palety.
+// Liniowy sRGB → OKLab (Ottosson).
+fn linear_to_oklab(c: vec3<f32>) -> vec3<f32> {
+  let l = pow(max(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b, 0.0), 1.0 / 3.0);
+  let m = pow(max(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b, 0.0), 1.0 / 3.0);
+  let s = pow(max(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b, 0.0), 1.0 / 3.0);
+  return vec3<f32>(
+    0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+  );
+}
+
+// OKLab → liniowy sRGB.
+fn oklab_to_linear(lab: vec3<f32>) -> vec3<f32> {
+  let l = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+  let m = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+  let s = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+  let l3 = l * l * l;
+  let m3 = m * m * m;
+  let s3 = s * s * s;
+  return vec3<f32>(
+    4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+    -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+    -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3,
+  );
+}
+
+// Kolor cząstki `index`: kolor gatunku z palety, a przy polu odcienia przesunięty o `HUE_MIX` w
+// stronę odcienia z pola modelu (część ułamkowa wartości to pełne koło barw). Mieszanie w OKLab
+// z jasnością i chromą gatunku w celu, więc jasność zostaje jasnością gatunku.
 fn particle_color(index: u32, species: u32) -> vec3<f32> {
+  let base = colors[species].rgb;
   if params.hue_word == NO_HUE {
-    return colors[species].rgb;
+    return base;
   }
-  let h = fract(bitcast<f32>(model[index * params.model_words + params.hue_word]));
-  // HSV → sRGB bez gałęzi, potem przybliżenie do liniowego (paleta też jest liniowa).
-  let k = fract(vec3<f32>(h) + vec3<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0;
-  let srgb = HUE_VALUE * mix(vec3<f32>(1.0), clamp(abs(k) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0)), HUE_SATURATION);
-  return pow(srgb, vec3<f32>(2.2));
+  let phase = fract(bitcast<f32>(model[index * params.model_words + params.hue_word]));
+  let lab = linear_to_oklab(base);
+  let chroma = max(length(lab.yz), HUE_MIN_CHROMA);
+  let angle = TAU * phase;
+  let target_lab = vec3<f32>(lab.x, chroma * cos(angle), chroma * sin(angle));
+  return clamp(oklab_to_linear(mix(lab, target_lab, HUE_MIX)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 const MOTION_BLUR_ELONGATION: u32 = 1u;

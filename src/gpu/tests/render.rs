@@ -1,5 +1,17 @@
 use super::*;
 
+/// Rysuje kolor gatunku bez przesunięcia odcienia fazą (wbudowane reguły mają `//@hue`): testy
+/// geometrii i jakości obrazu czytają jasności białych cząstek.
+fn disable_hue(harness: &mut Harness) {
+  harness.update();
+  let mut materials = harness
+    .world()
+    .resource_mut::<Assets<crate::gpu::material::ParticleMaterial>>();
+  for (_, material) in materials.iter_mut() {
+    material.params.hue_word = crate::gpu::material::NO_HUE;
+  }
+}
+
 /// Cztery nieruchome cząstki narysowane do obrazu 2× świata; piksele RGBA8 od lewego górnego rogu.
 fn render_still_particles(quality: RenderQuality) -> Option<(Vec<u8>, UVec2, Vec2, [Vec2; 4])> {
   let (mut harness, size, world, positions) = still_particles_harness(quality)?;
@@ -35,7 +47,7 @@ fn still_particles_harness(quality: RenderQuality) -> Option<(Harness, UVec2, Ve
   // Zerowe siły: cząstki stoją w miejscu.
   let spec = zero_forces(spec(&mut StdRng::seed_from_u64(1), 2));
   let size = (world * 2.0).as_uvec2();
-  let harness = Harness::with_render(
+  let mut harness = Harness::with_render(
     SimOptions::default(),
     spec,
     particles,
@@ -47,6 +59,7 @@ fn still_particles_harness(quality: RenderQuality) -> Option<(Harness, UVec2, Ve
       real_time: false,
     }),
   )?;
+  disable_hue(&mut harness);
   Some((harness, size, world, positions))
 }
 
@@ -394,6 +407,7 @@ fn overlapping_particles_keep_order_regardless_of_buffer_order() {
   ) else {
     return;
   };
+  disable_hue(&mut harness);
   let pixel_at = |harness: &mut Harness, world_x: f32| -> [u8; 4] {
     for _ in 0..6 {
       harness.update();
@@ -520,6 +534,7 @@ fn accumulation_leaves_fading_trail_and_keeps_static_scene_stable() {
   ) else {
     return;
   };
+  disable_hue(&mut harness);
   // Zapalone piksele (biała cząstka na czarnym tle) z x świata w `range`, i najjaśniejszy z nich.
   let lit = |pixels: &[u8], range: std::ops::Range<f32>| {
     let (mut count, mut brightest) = (0u32, 0u8);

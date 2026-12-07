@@ -45,7 +45,7 @@ pub const TARGET_SPEED: f32 = 40.0;
 pub const DRIVE_RATE: f32 = 0.0;
 pub const FOV_COS: f32 = 0.86;
 
-// Parametry faz (swarmalatory, `rules/swarmalators.wesl`); wbudowane reguły ich nie czytają. Faza
+// Parametry faz (swarmalatory, `rules/default_rules.wesl`); przy zerach faza nie wpływa na ruch. Faza
 // jest w obrotach (1 = pełny cykl).
 /// J: człon fazowy `PHASE_PULL·J·cos 2πΔθ` dodawany do współczynnika macierzy (podobne fazy
 /// przyciągają się mocniej przy J > 0, przeciwne przy J < 0).

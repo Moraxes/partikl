@@ -49,14 +49,14 @@ pub struct ProgramArgs {
   /// `src/gpu/shaders/rules/default_rules.wesl`, which is a good starting point. It is watched:
   /// saving it recompiles the rules while the simulation runs.
   ///
-  /// `src/gpu/shaders/rules/swarmalators.wesl` adds an oscillator phase to every particle
-  /// (coloured by phase); tune it with `params.phase_attraction`, `params.phase_coupling`,
-  /// `params.natural_frequency` and `params.frequency_spread` (presets in its header).
+  /// The built-in rules already carry an oscillator phase on every particle (shifting its
+  /// colour); tune it with `params.phase_attraction`, `params.phase_coupling`,
+  /// `params.natural_frequency` and `params.frequency_spread` (presets in the header).
   #[arg(long, value_name = "PATH")]
   pub rules: Option<PathBuf>,
 
   /// Number of particle types, used when generating the interaction spec.
-  #[arg(short = 't', long, default_value_t = 3, value_parser = parse_nonzero_usize)]
+  #[arg(short = 't', long, default_value_t = 3, value_parser = parse_num_types)]
   pub num_types: usize,
 
   /// Number of particles to be generated initially.
@@ -89,8 +89,8 @@ pub struct ProgramArgs {
   /// Set a rules option at startup, as NAME=CHOICE (repeatable).
   ///
   /// The rules declare their options (see `//@option` in
-  /// `src/gpu/shaders/rules/default_rules.wesl`); the built-in rules declare
-  /// none at the moment. Options toggle at runtime with the key the rules declare. Unset options
+  /// `src/gpu/shaders/rules/default_rules.wesl`); the built-in rules declare `overlap`,
+  /// `overlap_damp` and `kernel`. Options toggle at runtime with the key the rules declare. Unset options
   /// take the first choice.
   #[arg(long = "option", value_name = "NAME=CHOICE")]
   pub options: Vec<String>,
@@ -116,7 +116,19 @@ fn parse_substeps(value: &str) -> Result<u32, String> {
   }
 }
 
-/// Dodatnia liczba całkowita (>= 1) dla `--num-types` i `--num-particles`.
+/// Największa liczba typów: numer gatunku mieści się w 16 bitach słowa sąsiada (obok fazy).
+const MAX_TYPES: usize = 65536;
+
+/// Liczba typów: od 1 do `MAX_TYPES`.
+fn parse_num_types(value: &str) -> Result<usize, String> {
+  let n = parse_nonzero_usize(value)?;
+  if n > MAX_TYPES {
+    return Err(format!("`{value}`: oczekiwano wartości <= {MAX_TYPES}"));
+  }
+  Ok(n)
+}
+
+/// Dodatnia liczba całkowita (>= 1) dla `--num-particles` i `--num-particles`.
 fn parse_nonzero_usize(value: &str) -> Result<usize, String> {
   match value.parse::<usize>() {
     Ok(n) if n >= 1 => Ok(n),

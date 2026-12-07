@@ -19,7 +19,7 @@ struct RuleParams {
   target_speed: f32,
   drive_rate: f32,
   fov_cos: f32,
-  // Fazy (swarmalatory, `rules/swarmalators.wesl`).
+  // Fazy (swarmalatory, `rules/default_rules.wesl`).
   phase_attraction: f32,
   phase_coupling: f32,
   natural_frequency: f32,

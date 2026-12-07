@@ -77,3 +77,10 @@ fn num_types_and_num_particles_reject_zero() {
   assert_eq!(ok.num_types, 1);
   assert_eq!(ok.num_particles, 1);
 }
+
+/// Numer gatunku mieści się w 16 bitach słowa sąsiada, więc więcej niż 65536 typów jest odrzucane.
+#[test]
+fn num_types_is_capped_by_the_neighbour_word() {
+  assert_eq!(parse(&["-t", "65536"]).unwrap().num_types, 65536);
+  assert!(parse(&["-t", "65537"]).is_err());
+}

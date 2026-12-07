@@ -17,7 +17,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/gpu/shaders");
 const TYPE_SETS: &[&[&str]] = &[&[], &["TYPES_AT_MOST_4"], &["TYPES_AT_MOST_8"]];
 
 /// Moduły reguł testowane z plikami silnika i czy włączają `HAS_MODEL`.
-const MODELS: &[(&str, bool)] = &[("default_rules", false), ("diagnostic_rules", true)];
+const MODELS: &[(&str, bool)] = &[("default_rules", true), ("diagnostic_rules", true)];
 
 fn shader_files() -> Vec<PathBuf> {
   let mut files = Vec::new();

@@ -312,17 +312,23 @@ fn option_combinations() -> Vec<(String, SimOptions)> {
   let mut out = Vec::new();
   for overlap in ["unweighted", "weighted"] {
     for damp in ["off", "force"] {
-      let options = SimOptions::default()
-        .with("overlap", overlap)
-        .with("overlap_damp", damp);
-      out.push((format!("overlap={overlap} overlap_damp={damp}"), options));
+      for kernel in ["shell", "paper"] {
+        let options = SimOptions::default()
+          .with("overlap", overlap)
+          .with("overlap_damp", damp)
+          .with("kernel", kernel);
+        out.push((
+          format!("overlap={overlap} overlap_damp={damp} kernel={kernel}"),
+          options,
+        ));
+      }
     }
   }
   out
 }
 
 /// Dodatni współczynnik macierzy przyciąga sąsiada w środku jądra, ujemny odpycha; w każdym
-/// wariancie opcji.
+/// wariancie opcji z jądrem `shell` (`paper` dokłada odpychanie 1/d, patrz niżej).
 #[test]
 fn attraction_follows_matrix_sign_in_every_option() {
   let mut spec = isolated_spec(2);
@@ -335,7 +341,10 @@ fn attraction_follows_matrix_sign_in_every_option() {
   ];
   particles[0].species = 0;
   particles[1].species = 1;
-  for (ctx, options) in option_combinations() {
+  for (ctx, options) in option_combinations()
+    .into_iter()
+    .filter(|(ctx, _)| ctx.ends_with("kernel=shell"))
+  {
     let Some(actual) = one_step(options, spec.clone(), particles.clone()) else {
       return;
     };
@@ -344,6 +353,74 @@ fn attraction_follows_matrix_sign_in_every_option() {
     assert!(actual[1].vel[0] < 0.0, "{ctx}");
     // Cząstka 0 (typ 0) jest odpychana przez typ 1: od cząstki 1.
     assert!(actual[0].vel[0] < 0.0, "{ctx}");
+  }
+}
+
+/// `kernel=paper` odejmuje od współczynnika pary odpychanie P·ρ/d: przy zerowej macierzy sąsiad
+/// w zasięgu odpycha, a z `shell` nie oddziałuje wcale.
+#[test]
+fn paper_kernel_repels_where_shell_is_silent() {
+  let spec = isolated_spec(2);
+  let particles = vec![
+    particle(0, [0.0, 0.0], [0.0, 0.0]),
+    particle(1, [30.0, 0.0], [0.0, 0.0]),
+  ];
+  let Some(shell) = one_step(
+    SimOptions::default().with("kernel", "shell"),
+    spec.clone(),
+    particles.clone(),
+  ) else {
+    return;
+  };
+  assert_eq!(shell[0].vel, [0.0, 0.0]);
+  let Some(paper) = one_step(
+    SimOptions::default().with("kernel", "paper"),
+    spec,
+    particles,
+  ) else {
+    return;
+  };
+  assert!(paper[0].vel[0] < 0.0 && paper[1].vel[0] > 0.0, "{paper:?}");
+}
+
+/// Gatunek (16 bitów) i faza (unorm16, tuż poniżej 1) w jednym słowie sąsiada nie psują się
+/// nawzajem: przy numerze gatunku powyżej 255 i fazie 1−ε sąsiad ma właściwy współczynnik macierzy
+/// i właściwą różnicę faz (człon fazowy J·cos 2πΔθ: fazy tuż obok siebie przyciągają, przeciwne
+/// odpychają).
+#[test]
+fn neighbour_word_packs_high_species_with_near_one_phase() {
+  const TYPES: usize = 300;
+  const HIGH: u32 = TYPES as u32 - 1;
+  let mut spec = isolated_spec(TYPES);
+  spec.params.phase_attraction = 1.0;
+  let gap = spec.params.kernel_middle;
+  // (współczynnik M[0][HIGH], faza sąsiada, czy ma przyciągać): macierz sama, faza sama, oba razem
+  // w przeciwnych kierunkach (zły gatunek albo zła faza odwróciłyby wynik).
+  for (coeff, phase, attracts) in [
+    (0.0, 0.999_99, true),
+    (0.0, 0.5, false),
+    (-1000.0, 0.999_99, false),
+    (1000.0, 0.5, true),
+  ] {
+    let mut spec = spec.clone();
+    spec.interactions[0].force_coeffs[HIGH as usize] = coeff;
+    let mut particles = vec![
+      particle(0, [0.0, 0.0], [0.0, 0.0]),
+      particle(1, [gap, 0.0], [0.0, 0.0]),
+    ];
+    particles[1].species = HIGH;
+    let Some(mut harness) = Harness::new(SimOptions::default(), spec, particles, WORLD) else {
+      return;
+    };
+    harness.set_model(vec![0.0f32, phase]);
+    let after = harness.run(1);
+    // Macierz jest indeksowana [źródło][cel], więc `M[0][HIGH]` działa na cząstkę 1 (gatunek HIGH
+    // widzi gatunek 0); przyciągana oznacza ruch w lewo, do cząstki 0.
+    assert_eq!(
+      after[1].vel[0] < 0.0,
+      attracts,
+      "M={coeff} faza={phase}: {after:?}"
+    );
   }
 }
 

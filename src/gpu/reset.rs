@@ -1,6 +1,7 @@
-//! Losowanie w trakcie działania: nowa macierz sił (klawisz R) i nowa paleta kolorów typów
-//! (klawisz Y), do których symulacja przechodzi płynnie, od razu nowy stan cząstek z nową paletą
-//! (klawisz T) oraz od razu nowe parametry i wartości faz swarmalatorów (klawisze P i R).
+//! Losowanie w trakcie działania: nowa macierz sił (klawisz R) i nowa paleta kolorów typów (też R),
+//! do których symulacja przechodzi płynnie, od razu nowe parametry faz (klawisz T) i wartości faz
+//! (klawisz Y). Ctrl+R/T/Y zeruje to, co dana litera losuje (macierz płynnie, fazy od razu). Nowy
+//! stan cząstek ([`RerollState`]) nie ma klawisza, zostaje dla testów.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,6 +13,7 @@ use rand::prelude::*;
 
 use super::{
   GpuSim, Palette, color_buffer, initial_particles, model_buffer, random_colors, state_buffer,
+  zero_model_buffer,
 };
 use crate::args::ProgramArgs;
 use crate::gpu::RuleParams;
@@ -27,10 +29,22 @@ pub struct RerollMatrix;
 #[derive(Message, Clone, Copy, Debug)]
 pub struct RerollState;
 
-/// Prośba o nowe parametry faz (J, K, rozrzut częstości) i nowe wartości pól modelu z
-/// `init=random` (fazy swarmalatorów), bez zmiany macierzy i pozycji cząstek.
+/// Prośba o macierz zerową (przejście do zer, jak przy nowej macierzy).
 #[derive(Message, Clone, Copy, Debug)]
-pub struct RerollPhases;
+pub struct ZeroMatrix;
+
+/// Prośba o nowe parametry faz (J, K, rozrzut częstości); z `zero` ustawia je na zero.
+#[derive(Message, Clone, Copy, Debug, Default)]
+pub struct RerollPhaseParams {
+  pub zero: bool,
+}
+
+/// Prośba o nowe wartości pól modelu z `init=random` (fazy), bez zmiany macierzy i pozycji
+/// cząstek; z `zero` wszystkie pola modelu (fazy) są zerowane.
+#[derive(Message, Clone, Copy, Debug, Default)]
+pub struct RerollPhaseValues {
+  pub zero: bool,
+}
 
 /// Prośba o nowe kolory typów.
 #[derive(Message, Clone, Copy, Debug)]
@@ -110,7 +124,9 @@ impl Plugin for ResetPlugin {
     app
       .add_message::<RerollMatrix>()
       .add_message::<RerollState>()
-      .add_message::<RerollPhases>()
+      .add_message::<ZeroMatrix>()
+      .add_message::<RerollPhaseParams>()
+      .add_message::<RerollPhaseValues>()
       .add_message::<RerollColors>()
       .init_resource::<MatrixTransition>()
       .init_resource::<ColorTransition>()
@@ -121,8 +137,9 @@ impl Plugin for ResetPlugin {
           // Parametry faz przed macierzą: zapisana specyfikacja (R) ma już nowe.
           (
             advance_matrix_transition.run_if(in_state(SimState::Running)),
-            reroll_phase_params.run_if(on_message::<RerollPhases>),
+            reroll_phase_params.run_if(on_message::<RerollPhaseParams>),
             start_matrix_transition.run_if(on_message::<RerollMatrix>),
+            start_zero_matrix_transition.run_if(on_message::<ZeroMatrix>),
           )
             .chain(),
           // Jak wyżej dla palety; nowy stan kończy jej przejście, a nowe przejście startuje z
@@ -133,9 +150,9 @@ impl Plugin for ResetPlugin {
             reroll_state
               .run_if(resource_exists::<GpuSim>)
               .run_if(on_message::<RerollState>),
-            reroll_random_fields
+            reroll_phase_values
               .run_if(resource_exists::<GpuSim>)
-              .run_if(on_message::<RerollPhases>),
+              .run_if(on_message::<RerollPhaseValues>),
             start_color_transition
               .run_if(resource_exists::<Palette>)
               .run_if(on_message::<RerollColors>),
@@ -169,7 +186,6 @@ const PHASE_COUPLING_RANGE: std::ops::RangeInclusive<f32> = -1.5..=1.5;
 const FREQUENCY_SPREAD_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
 
 /// Parametry z nowymi losowymi parametrami faz (J, K, rozrzut częstości); pozostałe bez zmian.
-/// Wbudowane reguły faz nie czytają, więc dla nich to nic nie zmienia.
 pub(super) fn random_phase_params(params: RuleParams, rng: &mut impl Rng) -> RuleParams {
   RuleParams {
     phase_attraction: rng.random_range(PHASE_ATTRACTION_RANGE),
@@ -179,9 +195,30 @@ pub(super) fn random_phase_params(params: RuleParams, rng: &mut impl Rng) -> Rul
   }
 }
 
-/// Losuje parametry faz (swarmalatory) i ustawia je od razu, bez przejścia.
-fn reroll_phase_params(mut spec: ResMut<ParticleSpec>) {
-  let params = random_phase_params(spec.params, &mut rand::rng());
+/// Parametry z wyzerowanymi parametrami faz (J, K, rozrzut częstości); pozostałe bez zmian.
+pub(super) fn zero_phase_params(params: RuleParams) -> RuleParams {
+  RuleParams {
+    phase_attraction: 0.0,
+    phase_coupling: 0.0,
+    frequency_spread: 0.0,
+    ..params
+  }
+}
+
+/// Losuje parametry faz (albo je zeruje) i ustawia je od razu, bez przejścia. Ostatnia prośba z
+/// klatki wygrywa.
+fn reroll_phase_params(
+  mut requests: MessageReader<RerollPhaseParams>,
+  mut spec: ResMut<ParticleSpec>,
+) {
+  let Some(request) = requests.read().last() else {
+    return;
+  };
+  let params = if request.zero {
+    zero_phase_params(spec.params)
+  } else {
+    random_phase_params(spec.params, &mut rand::rng())
+  };
   info!(
     "parametry faz: phase_attraction={:.2} phase_coupling={:.2} frequency_spread={:.2}",
     params.phase_attraction, params.phase_coupling, params.frequency_spread
@@ -189,20 +226,46 @@ fn reroll_phase_params(mut spec: ResMut<ParticleSpec>) {
   spec.params = params;
 }
 
-/// Losuje od nowa pola modelu z `init=random` (fazy swarmalatorów); pozostałe pola modelu wracają
-/// do zera. Pozycje cząstek bez zmian, więc bez `state_epoch`. Bez losowych pól nic nie robi.
-fn reroll_random_fields(
+/// Losuje od nowa pola modelu z `init=random` (fazy); pozostałe pola modelu wracają do zera. Z
+/// `zero` zeruje cały model. Pozycje cząstek bez zmian, więc bez `state_epoch`. Bez losowych pól
+/// nic nie robi.
+fn reroll_phase_values(
+  mut requests: MessageReader<RerollPhaseValues>,
   sim: Res<GpuSim>,
   schema: Res<RuleSchema>,
   mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
+  let Some(request) = requests.read().last() else {
+    return;
+  };
   if !schema.fields.iter().any(|f| f.init == FieldInit::Random) {
     return;
   }
-  let buffer = model_buffer(sim.num_particles as usize, &schema, &mut rand::rng());
+  let n = sim.num_particles as usize;
+  let buffer = if request.zero {
+    zero_model_buffer(n, &schema)
+  } else {
+    model_buffer(n, &schema, &mut rand::rng())
+  };
   if let Err(error) = buffers.insert(&sim.model, buffer) {
     error!("nie da się podmienić bufora modelu: {error}");
   }
+}
+
+/// Zaczyna przejście macierzy od bieżącej do zerowej (bez zapisu specyfikacji).
+fn start_zero_matrix_transition(spec: Res<ParticleSpec>, mut transition: ResMut<MatrixTransition>) {
+  let target = spec
+    .interactions
+    .iter()
+    .map(|row| Interaction {
+      force_coeffs: vec![0.0; row.force_coeffs.len()],
+    })
+    .collect();
+  transition.0 = Some(Tween::new(
+    spec.interactions.clone(),
+    target,
+    Duration::from_secs(1),
+  ));
 }
 
 /// Losuje macierz docelową, od razu ją zapisuje i zaczyna przejście od bieżącej.
