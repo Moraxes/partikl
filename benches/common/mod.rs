@@ -21,7 +21,8 @@ use bevy::prelude::*;
 use rand::prelude::*;
 
 use clap::Args;
-use partikl::gpu::{RuleParams, RuleSource};
+use partikl::gpu::headless::{Harness, Offscreen};
+use partikl::gpu::{GpuParticle, RuleParams, RuleSource};
 use partikl::options::SimOptions;
 use partikl::spec::{Interaction, ParticleSpec};
 use results::{ResultsFile, Run};
@@ -49,6 +50,10 @@ pub fn particle_spec(types: usize, seed: u64) -> ParticleSpec {
 /// Flagi wspólne dla benchów: opcje reguł i częściowe nadpisanie parametrów (`#[command(flatten)]`).
 #[derive(Args, Debug, Clone, Default)]
 pub struct SimArgs {
+  /// Plik reguł `.wesl` zamiast wbudowanych, np. `--rules src/gpu/shaders/rules/swarmalators.wesl`;
+  /// `--option` odnosi się wtedy do opcji tego pliku.
+  #[arg(long, value_name = "PATH")]
+  pub rules: Option<PathBuf>,
   /// Opcja reguł `nazwa=wybór` (powtarzalna), nakładana na domyślne, np. `--option resolve_kick=vel`.
   #[arg(long = "option", value_name = "NAZWA=WYBÓR")]
   pub options: Vec<String>,
@@ -60,8 +65,43 @@ pub struct SimArgs {
 impl SimArgs {
   /// Opcje z flag `--option` (błąd dla nieznanej opcji albo wyboru kończy program).
   pub fn sim_options(&self) -> SimOptions {
-    let schema = RuleSource::Builtin.read().expect("wbudowane reguły").schema;
+    let schema = self.rule_schema();
     SimOptions::from_overrides(&schema, &self.options).unwrap_or_else(|e| panic!("--option: {e}"))
+  }
+
+  /// Źródło reguł: plik z `--rules` albo wbudowane.
+  pub fn rule_source(&self) -> RuleSource {
+    match &self.rules {
+      Some(path) => RuleSource::File(path.clone()),
+      None => RuleSource::Builtin,
+    }
+  }
+
+  /// Opcje deklarowane przez reguły z `rule_source` (błąd odczytu kończy program).
+  pub fn rule_schema(&self) -> partikl::options::RuleSchema {
+    self
+      .rule_source()
+      .read()
+      .unwrap_or_else(|e| panic!("reguły {:?}: {e}", self.rule_source()))
+      .schema
+  }
+
+  /// Harness z regułami z `rule_source`, z kamerą do obrazu dla `Some(offscreen)`.
+  pub fn harness(
+    &self,
+    options: SimOptions,
+    spec: ParticleSpec,
+    particles: Vec<GpuParticle>,
+    world: Vec2,
+    offscreen: Option<Offscreen>,
+  ) -> Option<Harness> {
+    let rules = self.rule_source();
+    match offscreen {
+      Some(offscreen) => {
+        Harness::with_rules_render(rules, options, spec, particles, world, offscreen)
+      }
+      None => Harness::with_rules(rules, options, spec, particles, world),
+    }
   }
 
   /// Nakłada `--params` na parametry specyfikacji (`dt` i próg ruchu zostają, jak w plikach `.ron`).
@@ -80,9 +120,26 @@ impl SimArgs {
       .unwrap_or_else(|e| panic!("--params: {e}"));
   }
 
+  /// `rules=<nazwa pliku>` dla `--rules`.
+  fn rules_name(&self) -> Option<String> {
+    let path = self.rules.as_ref()?;
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    Some(format!("rules={}", name.to_string_lossy()))
+  }
+
+  /// Sam plik reguł jako dopisek do wariantu (` [rules=…]`); pusty dla wbudowanych. Bench `gpu`
+  /// dopisuje tylko to, żeby nazwy wariantów bez `--rules` zostały jak w starszych wynikach (A/B).
+  pub fn rules_label(&self) -> String {
+    self
+      .rules_name()
+      .map(|name| format!(" [{name}]"))
+      .unwrap_or_default()
+  }
+
   /// Opis wybranych opcji i parametrów (do kolumny `variant`); pusty, gdy nic nie ustawiono.
   pub fn label(&self) -> String {
-    let mut parts: Vec<String> = self.options.clone();
+    let mut parts: Vec<String> = self.rules_name().into_iter().collect();
+    parts.extend(self.options.iter().cloned());
     if let Some(params) = &self.params {
       parts.push(format!(
         "params={}",

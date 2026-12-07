@@ -29,8 +29,7 @@ use clap::Parser;
 use partikl::gpu::{DEFAULT_MAX_CANDIDATES, MAX_STEPS_PER_FRAME, PassTimes};
 
 use common::{Output, SimArgs, WORLD, git_revision, median, nanos, particle_spec, rng};
-use partikl::gpu::RuleSource;
-use partikl::gpu::headless::{Harness, StateMeta, load_state, save_state};
+use partikl::gpu::headless::{StateMeta, load_state, save_state};
 use partikl::options::SimOptions;
 use scenes::{Scene, candidates_mean};
 
@@ -162,11 +161,7 @@ fn main() {
     args.sizes.clone()
   };
   let variants: Vec<SimOptions> = if args.all_variants {
-    RuleSource::Builtin
-      .read()
-      .expect("wbudowane reguły")
-      .schema
-      .combinations()
+    args.sim.rule_schema().combinations()
   } else {
     vec![args.sim.sim_options()]
   };
@@ -200,7 +195,10 @@ fn main() {
             continue;
           }
           let initial = Scene::Uniform.particles(n, args.types, WORLD, &mut rng(seed));
-          let Some(mut harness) = Harness::new(options.clone(), spec, initial, WORLD) else {
+          let Some(mut harness) = args
+            .sim
+            .harness(options.clone(), spec, initial, WORLD, None)
+          else {
             return;
           };
           harness.set_max_candidates(args.max_candidates);
@@ -277,7 +275,10 @@ fn main() {
               let (loaded, rev) =
                 load_state(&path, &meta).unwrap_or_else(|e| panic!("stan {}: {e}", path.display()));
               eprintln!("stan z {} ({rev})", path.display());
-              let Some(mut harness) = Harness::new(options.clone(), spec, loaded.clone(), WORLD)
+              let Some(mut harness) =
+                args
+                  .sim
+                  .harness(options.clone(), spec, loaded.clone(), WORLD, None)
               else {
                 // Zapisane już wiersze trafiają do pliku (`finish` poniżej).
                 break 'cases;
@@ -287,7 +288,10 @@ fn main() {
               (loaded, harness)
             } else {
               let initial = Scene::Uniform.particles(n, args.types, WORLD, &mut rng(seed));
-              let Some(mut harness) = Harness::new(options.clone(), spec, initial, WORLD) else {
+              let Some(mut harness) = args
+                .sim
+                .harness(options.clone(), spec, initial, WORLD, None)
+              else {
                 break 'cases;
               };
               harness.set_max_candidates(args.max_candidates);
@@ -304,7 +308,10 @@ fn main() {
             (state, harness, true, args.steps, candidates)
           } else {
             let state = scene.particles(n, args.types, WORLD, &mut rng(seed));
-            let Some(mut harness) = Harness::new(options.clone(), spec, state.clone(), WORLD)
+            let Some(mut harness) =
+              args
+                .sim
+                .harness(options.clone(), spec, state.clone(), WORLD, None)
             else {
               // Zapisane już wiersze trafiają do pliku (`finish` poniżej).
               break 'cases;
@@ -355,7 +362,7 @@ fn main() {
           "resolve+average".to_string()
         } else {
           format!("{:?}", options)
-        };
+        } + &args.sim.rules_label();
         let rows = samples.len();
         let batch = RecordBatch::try_new(
           schema.clone(),
