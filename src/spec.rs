@@ -21,6 +21,11 @@ pub struct ParticleSpec {
   /// gatunku. Ostatni element losowego układu to średnia pozostałych (wspólna rotacja).
   #[serde(default)]
   pub frequency_offsets: Vec<f32>,
+  /// Wpływ fazy między gatunkami (opcje reguł `phase_pairs` i `phase_lag`), spłaszczony jak
+  /// macierz sił: `pairs[a * T + b]` opisuje sąsiada gatunku `a` widzianego przez cząstkę gatunku
+  /// `b`. Pusta (albo o złej długości) lista = neutralne pary (mnożniki 1, bez przesunięcia).
+  #[serde(default)]
+  pub phase_pairs: Vec<PhasePair>,
 }
 
 impl ParticleSpec {
@@ -30,6 +35,7 @@ impl ParticleSpec {
       interactions,
       params: RuleParams::default(),
       frequency_offsets: Vec::new(),
+      phase_pairs: Vec::new(),
     }
   }
 
@@ -50,6 +56,17 @@ impl ParticleSpec {
       .collect()
   }
 
+  /// Pary faz dla `types` gatunków jako `[J, K, α, 0]` (`vec4` na parę, `[a * T + b]`):
+  /// `phase_pairs`, a gdy ich brak albo długość się nie zgadza, pary neutralne.
+  pub fn flat_phase_pairs(&self, types: usize) -> Vec<[f32; 4]> {
+    let pairs = if self.phase_pairs.len() == types * types {
+      self.phase_pairs.clone()
+    } else {
+      vec![PhasePair::default(); types * types]
+    };
+    pairs.iter().map(PhasePair::gpu).collect()
+  }
+
   /// Macierz sił spłaszczona jako `m[a * T + b]` (siła typu `a` na typ `b`).
   pub fn flat_matrix(&self) -> Vec<f32> {
     self
@@ -65,6 +82,46 @@ impl ParticleSpec {
 #[derive(Default, Clone, Deserialize, Serialize, Debug)]
 pub struct Interaction {
   pub force_coeffs: Vec<f32>,
+}
+
+/// Para faz: sąsiad gatunku `a` widziany przez cząstkę gatunku `b`. `j` i `k` mnożą globalne J
+/// (człon siłowy) i K (sprzężenie), gdy włączona jest opcja `phase_pairs`; `lag` (obroty) to
+/// przesunięcie α w `cos`/`sin` różnicy faz, gdy włączona jest `phase_lag`. Neutralna: 1, 1, 0.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+pub struct PhasePair {
+  pub j: f32,
+  pub k: f32,
+  pub lag: f32,
+}
+
+impl Default for PhasePair {
+  fn default() -> Self {
+    PhasePair {
+      j: 1.0,
+      k: 1.0,
+      lag: 0.0,
+    }
+  }
+}
+
+impl PhasePair {
+  /// Układ w buforze GPU (`vec4<f32>`): J, K, α i wypełnienie.
+  fn gpu(&self) -> [f32; 4] {
+    [self.j, self.k, self.lag, 0.0]
+  }
+}
+
+/// Losowe pary faz dla `types` gatunków (`types`² par): `j` i `k` jednostajnie z [−1, 1], `lag`
+/// z [0, 1) obrotu. Pary są niezależne, więc `lag[a][b]` ≠ −`lag[b][a]`: interakcja jest
+/// niesymetryczna.
+pub fn random_phase_pairs(types: usize, rng: &mut impl rand::Rng) -> Vec<PhasePair> {
+  (0..types * types)
+    .map(|_| PhasePair {
+      j: rng.random_range(-1.0..=1.0),
+      k: rng.random_range(-1.0..=1.0),
+      lag: rng.random_range(0.0..1.0),
+    })
+    .collect()
 }
 
 /// Losowe odchylenia częstości dla `types` gatunków, jednostajnie z [−½, ½]; ostatnie to średnia

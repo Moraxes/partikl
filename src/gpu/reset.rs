@@ -19,7 +19,7 @@ use crate::args::ProgramArgs;
 use crate::gpu::RuleParams;
 use crate::loading::{LoadError, dump_timestamped_spec, generate_particle_spec};
 use crate::options::{FieldInit, RuleSchema, SimState};
-use crate::spec::{Interaction, ParticleSpec, random_frequency_offsets};
+use crate::spec::{Interaction, ParticleSpec, random_frequency_offsets, random_phase_pairs};
 
 /// Prośba o nową macierz sił.
 #[derive(Message, Clone, Copy, Debug)]
@@ -33,7 +33,7 @@ pub struct RerollState;
 #[derive(Message, Clone, Copy, Debug)]
 pub struct ZeroMatrix;
 
-/// Prośba o nowe parametry faz (J, K, rozrzut częstości); z `zero` ustawia je na zero.
+/// Prośba o nowe parametry faz (J, K, rozrzut częstości, pary gatunków); z `zero` ustawia je na zero.
 #[derive(Message, Clone, Copy, Debug, Default)]
 pub struct RerollPhaseParams {
   pub zero: bool,
@@ -205,7 +205,7 @@ pub(super) fn zero_phase_params(params: RuleParams) -> RuleParams {
   }
 }
 
-/// Losuje parametry faz (albo je zeruje) i ustawia je od razu, bez przejścia. Ostatnia prośba z
+/// Losuje parametry faz i pary gatunków (albo je zeruje) i ustawia je od razu, bez przejścia. Ostatnia prośba z
 /// klatki wygrywa.
 fn reroll_phase_params(
   mut requests: MessageReader<RerollPhaseParams>,
@@ -216,9 +216,11 @@ fn reroll_phase_params(
   };
   let params = if request.zero {
     spec.frequency_offsets = Vec::new();
+    spec.phase_pairs = Vec::new();
     zero_phase_params(spec.params)
   } else {
     spec.frequency_offsets = random_frequency_offsets(spec.interactions.len(), &mut rand::rng());
+    spec.phase_pairs = random_phase_pairs(spec.interactions.len(), &mut rand::rng());
     random_phase_params(spec.params, &mut rand::rng())
   };
   info!(
@@ -280,6 +282,7 @@ fn start_matrix_transition(
   let target = ParticleSpec {
     params: spec.params,
     frequency_offsets: spec.frequency_offsets.clone(),
+    phase_pairs: spec.phase_pairs.clone(),
     ..generate_particle_spec(&mut rng, spec.interactions.len())
   };
   match dump_rolled(Path::new(""), args.as_deref(), &target) {

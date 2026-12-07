@@ -301,6 +301,8 @@ impl Plugin for GpuPlugin {
     library.push(load_embedded_asset!(app, "shaders/engine/render.wesl"));
     embedded_asset!(app, "shaders/rules/matrix.wesl");
     library.push(load_embedded_asset!(app, "shaders/rules/matrix.wesl"));
+    embedded_asset!(app, "shaders/rules/phase_pairs.wesl");
+    library.push(load_embedded_asset!(app, "shaders/rules/phase_pairs.wesl"));
     embedded_asset!(app, "shaders/rules/nodes.wesl");
     library.push(load_embedded_asset!(app, "shaders/rules/nodes.wesl"));
     // Zachowania, z których pliki reguł składają fizykę (`rules/behaviours/`).

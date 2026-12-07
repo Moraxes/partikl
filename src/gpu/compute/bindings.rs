@@ -44,10 +44,12 @@ pub enum Binding {
   Stats = 12,
   /// `species_offsets`: jednostkowe odchylenia częstości własnej gatunków `[typ]`.
   SpeciesOffsets = 13,
+  /// `phase_pairs`: pary faz `[typ a * T + typ b]` jako `vec4` (J, K, α, 0).
+  PhasePairs = 14,
 }
 
 impl Binding {
-  pub const ALL: [Binding; 14] = [
+  pub const ALL: [Binding; 15] = [
     Binding::Uniforms,
     Binding::State,
     Binding::SortedHot,
@@ -62,6 +64,7 @@ impl Binding {
     Binding::CellRanks,
     Binding::Stats,
     Binding::SpeciesOffsets,
+    Binding::PhasePairs,
   ];
 
   /// Nazwa zmiennej w `bindings.wesl` (do testu zgodności z plikiem).
@@ -82,6 +85,7 @@ impl Binding {
       Binding::CellRanks => "cell_ranks",
       Binding::Stats => "stats",
       Binding::SpeciesOffsets => "species_offsets",
+      Binding::PhasePairs => "phase_pairs",
     }
   }
 
@@ -138,6 +142,7 @@ pub fn create_group(
         Binding::CellRanks => buffers.cell_ranks.as_entire_binding(),
         Binding::Stats => buffers.stats.as_entire_binding(),
         Binding::SpeciesOffsets => buffers.species_offsets.as_entire_binding(),
+        Binding::PhasePairs => buffers.phase_pairs.as_entire_binding(),
       },
     })
     .collect();

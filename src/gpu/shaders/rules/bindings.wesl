@@ -37,3 +37,6 @@ struct RuleParams {
 // Jednostkowe odchylenia częstości własnej gatunków `species_offsets[s]` ([−½, ½]); ω_s =
 // `natural_frequency` + `frequency_spread`·odchylenie.
 @group(0) @binding(13) var<storage, read_write> species_offsets: array<f32>;
+// Pary faz `phase_pairs[a * T + b]` (a: sąsiad, b: cząstka własna) jako (J, K, α, 0): mnożniki
+// globalnych J i K (opcja `phase_pairs`) i przesunięcie α w obrotach (opcja `phase_lag`).
+@group(0) @binding(14) var<storage, read_write> phase_pairs: array<vec4<f32>>;

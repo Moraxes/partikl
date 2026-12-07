@@ -8,9 +8,12 @@
 //    o_s ∈ [−½, ½] to jednostkowe odchylenie gatunku s (`species_offsets`; domyślnie liniowe
 //    s/(T−1) − ½, po losowaniu klawiszem T dowolne, z ostatnim gatunkiem równym średniej pozostałych).
 // Sąsiedzi widzą fazę spakowaną z gatunkiem w jednym słowie (`pack_species_phase`).
+// Pary gatunków (`phase_pairs.wesl`, opcje `phase_pairs` i `phase_lag`): J i K mnożone przez
+// mnożniki pary, a Δθ pomniejszone o przesunięcie 2πα pary; bez opcji para jest neutralna.
 
 import super::super::bindings::{rule_params, species_offsets};
 import super::super::nodes as nd;
+import super::super::phase_pairs::PhasePair;
 
 const TAU: f32 = 6.2831853;
 
@@ -40,23 +43,25 @@ fn unpack_phase(word: f32) -> f32 {
   return f32(bitcast<u32>(word) >> 16u) / 65536.0;
 }
 
-// Różnica faz pary w radianach (sąsiad minus własna).
-fn delta(self_phase: f32, other_phase: f32) -> f32 {
-  return TAU * (other_phase - self_phase);
+// Różnica faz pary w radianach (sąsiad minus własna, minus przesunięcie 2πα pary gatunków).
+fn delta(self_phase: f32, other_phase: f32, pp: PhasePair) -> f32 {
+  return TAU * (other_phase - self_phase - pp.lag);
 }
 
-// Dodatek do współczynnika pary.
-fn coeff_term(dphase: f32) -> f32 {
-  return rule_params.phase_pull * rule_params.phase_attraction * cos(dphase);
+// Dodatek do współczynnika pary (J skalowane mnożnikiem pary).
+fn coeff_term(dphase: f32, pp: PhasePair) -> f32 {
+  return rule_params.phase_pull * rule_params.phase_attraction * pp.j * cos(dphase);
 }
 
-fn pair(acc: Acc, g: nd::PairGeom, dphase: f32, weight: f32) -> Acc {
+// Wkład pary do sprzężenia: sinus z mnożnikiem K pary; waga w mianowniku bez niego, więc K pary
+// równe 0 wyłącza sprzężenie z tym gatunkiem, a nie rozcieńcza średniej.
+fn pair(acc: Acc, g: nd::PairGeom, dphase: f32, weight: f32, pp: PhasePair) -> Acc {
   let reach = rule_params.vision_radius;
   if !nd::inside(g.dist, reach) {
     return acc;
   }
   let w = weight * (1.0 - g.dist / reach);
-  return Acc(acc.sin_sum + w * sin(dphase), acc.weight_sum + w);
+  return Acc(acc.sin_sum + w * pp.k * sin(dphase), acc.weight_sum + w);
 }
 
 // Prędkość fazy (obr/s): częstość własna gatunku i sprzężenie z sąsiadami.

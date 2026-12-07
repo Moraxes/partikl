@@ -16,6 +16,14 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/gpu/shaders");
 /// Zestawy flag: oba progi liczby typów (`matrix.wesl`).
 const TYPE_SETS: &[&[&str]] = &[&[], &["TYPES_AT_MOST_4"], &["TYPES_AT_MOST_8"]];
 
+/// Kombinacje flag opcji par faz (`phase_pairs.wesl`); mają je tylko reguły `default_rules`.
+const PHASE_OPTION_SETS: &[&[&str]] = &[
+  &[],
+  &["PHASE_PAIRS"],
+  &["PHASE_LAG"],
+  &["PHASE_PAIRS", "PHASE_LAG"],
+];
+
 /// Moduły reguł testowane z plikami silnika i czy włączają `HAS_MODEL`.
 const MODELS: &[(&str, bool)] = &[
   ("default_rules", true),
@@ -103,17 +111,25 @@ fn every_shader_file_compiles_with_every_flag_set() {
   let mut failures: std::collections::BTreeMap<String, Vec<String>> = Default::default();
   for file in &files {
     for &(model, has_model) in MODELS {
+      let option_sets: &[&[&str]] = if model == "default_rules" {
+        PHASE_OPTION_SETS
+      } else {
+        &[&[]]
+      };
       for type_flags in TYPE_SETS {
-        let mut flags = type_flags.to_vec();
-        if has_model {
-          flags.push("HAS_MODEL");
-        }
-        if let Err(error) = compile(file, model, &flags) {
-          let context = format!(
-            "{} (model {model}, flagi {flags:?})",
-            file.strip_prefix(ROOT).unwrap().display()
-          );
-          failures.entry(error).or_default().push(context);
+        for option_flags in option_sets {
+          let mut flags = type_flags.to_vec();
+          flags.extend_from_slice(option_flags);
+          if has_model {
+            flags.push("HAS_MODEL");
+          }
+          if let Err(error) = compile(file, model, &flags) {
+            let context = format!(
+              "{} (model {model}, flagi {flags:?})",
+              file.strip_prefix(ROOT).unwrap().display()
+            );
+            failures.entry(error).or_default().push(context);
+          }
         }
       }
     }

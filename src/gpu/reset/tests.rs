@@ -6,6 +6,7 @@ use clap::Parser;
 
 use super::*;
 use crate::loading::load_spec;
+use crate::spec::PhasePair;
 
 const FRAME: Duration = Duration::from_millis(100);
 
@@ -389,4 +390,44 @@ fn rolled_spec_is_saved_unless_dumping_is_off() {
     assert_eq!(load_spec(&path).unwrap().flat_matrix(), spec.flat_matrix());
   }
   std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// T losuje pary faz gatunków (T² par), Ctrl+T je czyści do neutralnych; macierz bez zmian.
+/// Losowanie macierzy (R) zostawia pary w spec.
+#[test]
+fn reroll_phase_params_randomizes_phase_pairs_and_zero_clears_them() {
+  let mut app = app();
+  let from = matrix(&app);
+  assert!(
+    app
+      .world()
+      .resource::<ParticleSpec>()
+      .phase_pairs
+      .is_empty()
+  );
+  app
+    .world_mut()
+    .write_message(RerollPhaseParams { zero: false });
+  app.update();
+  let pairs = app.world().resource::<ParticleSpec>().phase_pairs.clone();
+  assert_eq!(pairs.len(), 9);
+  assert!(pairs.iter().any(|p| *p != PhasePair::default()));
+  assert_eq!(matrix(&app), from);
+  reroll(&mut app);
+  assert_eq!(
+    app.world().resource::<ParticleSpec>().phase_pairs,
+    pairs,
+    "R nie rusza par faz"
+  );
+  app
+    .world_mut()
+    .write_message(RerollPhaseParams { zero: true });
+  app.update();
+  assert!(
+    app
+      .world()
+      .resource::<ParticleSpec>()
+      .phase_pairs
+      .is_empty()
+  );
 }

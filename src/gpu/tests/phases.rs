@@ -1,5 +1,6 @@
 use super::*;
 use crate::gpu::headless::Offscreen;
+use crate::spec::PhasePair;
 use std::path::PathBuf;
 
 /// Liczba cząstek testów fizyki faz (skala, na której liczy się zachowanie).
@@ -426,4 +427,154 @@ fn phase_frames() {
       eprintln!("{}", path.display());
     }
   }
+}
+
+// Pary faz gatunków (`phase_pairs.wesl`): opcje `phase_pairs` (mnożniki J, K) i `phase_lag` (α).
+
+/// Dwa gatunki, bez sił z macierzy, bez wyrównania i spójności; sprzężenie faz K = `coupling`.
+fn two_species_spec(coupling: f32) -> ParticleSpec {
+  let mut spec = without_flock(zero_forces(spec(&mut StdRng::seed_from_u64(5), 2)));
+  spec.params.phase_coupling = coupling;
+  spec
+}
+
+fn two_species_harness(spec: ParticleSpec, options: SimOptions) -> Option<Harness> {
+  let particles = random_particles(&mut StdRng::seed_from_u64(6), N, 2);
+  Harness::with_rules(rules(), options, spec, particles, WORLD)
+}
+
+/// Pary `[a * 2 + b]` z mnożnikiem K `same` w obrębie gatunku i `cross` między gatunkami.
+fn k_pairs(same: f32, cross: f32) -> Vec<PhasePair> {
+  (0..4)
+    .map(|i| PhasePair {
+      k: if i / 2 == i % 2 { same } else { cross },
+      ..PhasePair::default()
+    })
+    .collect()
+}
+
+/// Lokalny porządek faz tylko cząstek jednego gatunku.
+fn species_order(state: &[GpuParticle], phases: &[f32], species: u32) -> f32 {
+  let (s, p): (Vec<_>, Vec<_>) = state
+    .iter()
+    .zip(phases)
+    .filter(|(s, _)| s.species == species)
+    .map(|(s, p)| (*s, *p))
+    .unzip();
+  local_order(&s, &p)
+}
+
+/// Mnożnik K pary działa tylko z opcją `phase_pairs=per_pair`: z K pary 1 w obrębie gatunku i 0
+/// między gatunkami synchronizuje się każdy gatunek osobno, z K pary 0 wszędzie faza się nie
+/// synchronizuje, a bez opcji pary są ignorowane (synchronizacja jak bez par).
+#[test]
+fn pair_coupling_multiplier_is_applied_only_with_the_option() {
+  let per_pair = SimOptions::default().with("phase_pairs", "per_pair");
+  let runs = [
+    (
+      "tylko wewnątrz gatunków",
+      k_pairs(1.0, 0.0),
+      per_pair.clone(),
+    ),
+    ("zerowe K par", k_pairs(0.0, 0.0), per_pair),
+    ("opcja wyłączona", k_pairs(0.0, 0.0), SimOptions::default()),
+  ];
+  let mut orders = Vec::new();
+  for (name, pairs, options) in runs {
+    // K podwojone: mianownik średniej obejmuje też sąsiadów drugiego gatunku, więc przy K pary 1
+    // tylko wewnątrz gatunku efektywne sprzężenie jest o połowę mniejsze.
+    let mut spec = two_species_spec(10.0);
+    spec.phase_pairs = pairs;
+    let Some(mut harness) = two_species_harness(spec, options) else {
+      return;
+    };
+    let (state, phases) = harness.run_with_model::<f32>(300);
+    assert_invariants(&state, WORLD, "pary faz");
+    orders.push((name, species_order(&state, &phases, 0)));
+    drop(harness);
+  }
+  let [(_, within), (_, zero), (_, off)] = orders[..] else {
+    unreachable!()
+  };
+  assert!(
+    within > 0.7,
+    "K pary 1 wewnątrz gatunku synchronizuje: {orders:?}"
+  );
+  assert!(zero < 0.2, "K pary 0 wyłącza sprzężenie: {orders:?}");
+  assert!(off > 0.7, "bez opcji pary są ignorowane: {orders:?}");
+}
+
+/// Średnia wektorowa względnej fazy gatunków 1 i 0 w komórkach: (kąt w obrotach z [−½, ½],
+/// długość wektora średniej). Komórki bez któregoś z gatunków pomija.
+fn relative_phase(state: &[GpuParticle], phases: &[f32]) -> (f32, f32) {
+  let cols = (WORLD.x / ORDER_CELL).ceil() as usize;
+  let rows = (WORLD.y / ORDER_CELL).ceil() as usize;
+  let mut sums = vec![[(0.0f64, 0.0f64); 2]; cols * rows];
+  for (p, &phase) in state.iter().zip(phases) {
+    let x = (((p.pos[0] + WORLD.x / 2.0) / ORDER_CELL) as usize).min(cols - 1);
+    let y = (((p.pos[1] + WORLD.y / 2.0) / ORDER_CELL) as usize).min(rows - 1);
+    let angle = std::f64::consts::TAU * phase as f64;
+    let cell = &mut sums[y * cols + x][p.species as usize];
+    cell.0 += angle.cos();
+    cell.1 += angle.sin();
+  }
+  let (mut re, mut im, mut cells) = (0.0f64, 0.0f64, 0u32);
+  for [a, b] in &sums {
+    let (ma, mb) = (a.0.hypot(a.1), b.0.hypot(b.1));
+    if ma < 1e-9 || mb < 1e-9 {
+      continue;
+    }
+    // z_1 · conj(z_0) znormalizowane: jednostkowy wektor względnej fazy komórki.
+    let (r, i) = (b.0 * a.0 + b.1 * a.1, b.1 * a.0 - b.0 * a.1);
+    let norm = r.hypot(i);
+    re += r / norm;
+    im += i / norm;
+    cells += 1;
+  }
+  let cells = cells.max(1) as f64;
+  (
+    (im.atan2(re) / std::f64::consts::TAU) as f32,
+    (re.hypot(im) / cells) as f32,
+  )
+}
+
+/// Przesunięcie α ustawia względną fazę gatunków: sprzężenie tylko między gatunkami (K pary 0
+/// wewnątrz) z α_10 = ¼ i α_01 = −¼ ściąga fazę gatunku 1 do ¼ obrotu przed gatunkiem 0; bez
+/// opcji `phase_lag` obie fazy się zrównują.
+#[test]
+fn phase_lag_sets_the_relative_phase_between_species() {
+  let mut pairs = k_pairs(0.0, 1.0);
+  // [a * 2 + b]: sąsiad a widziany przez cząstkę b.
+  pairs[2].lag = 0.25;
+  pairs[1].lag = -0.25;
+  let both = SimOptions::default()
+    .with("phase_pairs", "per_pair")
+    .with("phase_lag", "lag");
+  let per_pair_only = SimOptions::default().with("phase_pairs", "per_pair");
+  let mut results = Vec::new();
+  for (name, options) in [
+    ("z przesunięciem", both),
+    ("bez przesunięcia", per_pair_only),
+  ] {
+    let mut spec = two_species_spec(8.0);
+    spec.phase_pairs = pairs.clone();
+    let Some(mut harness) = two_species_harness(spec, options) else {
+      return;
+    };
+    let (state, phases) = harness.run_with_model::<f32>(500);
+    assert_invariants(&state, WORLD, "przesunięcie faz");
+    results.push((name, relative_phase(&state, &phases)));
+    drop(harness);
+  }
+  let [(_, (lag_angle, lag_len)), (_, (flat_angle, flat_len))] = results[..] else {
+    unreachable!()
+  };
+  assert!(
+    lag_len > 0.7 && (lag_angle - 0.25).abs() < 0.08,
+    "z α = ¼ gatunek 1 powinien wyprzedzać gatunek 0 o ¼ obrotu: {results:?}"
+  );
+  assert!(
+    flat_len > 0.7 && flat_angle.abs() < 0.08,
+    "bez przesunięcia fazy gatunków powinny się zrównać: {results:?}"
+  );
 }

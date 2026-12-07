@@ -22,6 +22,7 @@ pub struct Buffers {
   pub cell_ranks: Buffer,
   pub force_matrix: Buffer,
   pub species_offsets: Buffer,
+  pub phase_pairs: Buffer,
   pub rule_params: Buffer,
   /// Wynik statystyk kroku (`stats.rs`); kopia do odczytu `stats_read` tylko gdy statystyki włączone.
   pub stats: Buffer,
@@ -87,6 +88,11 @@ pub fn create(
       contents: bytemuck::cast_slice(&spec.flat_frequency_offsets(sim.num_types as usize)),
       usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
     }),
+    phase_pairs: device.create_buffer_with_data(&BufferInitDescriptor {
+      label: Some("phase_pairs"),
+      contents: bytemuck::cast_slice(&spec.flat_phase_pairs(sim.num_types as usize)),
+      usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+    }),
     rule_params: {
       let mut contents = UniformBuffer::from(gpu_params(&spec, *substeps));
       contents.add_usages(BufferUsages::COPY_DST);
@@ -119,6 +125,8 @@ pub fn upload_spec(
   queue.write_buffer(&buffers.force_matrix, 0, bytemuck::cast_slice(&matrix));
   let offsets = spec.flat_frequency_offsets(sim.num_types as usize);
   queue.write_buffer(&buffers.species_offsets, 0, bytemuck::cast_slice(&offsets));
+  let pairs = spec.flat_phase_pairs(sim.num_types as usize);
+  queue.write_buffer(&buffers.phase_pairs, 0, bytemuck::cast_slice(&pairs));
   let mut bytes = encase::UniformBuffer::new(Vec::new());
   bytes
     .write(&gpu_params(&spec, *substeps))

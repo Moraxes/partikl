@@ -29,10 +29,17 @@
 // Na żywo: T losuje J, K, rozrzut częstości i układ częstości gatunków (ω_s dowolnie, ostatni gatunek
 // = średnia pozostałych, więc wspólna rotacja zostaje), Y losuje fazy, R nową macierz; Ctrl+litera
 // zeruje to, co dana litera losuje (Ctrl+T przywraca liniowy układ częstości).
+//
+// Gatunki w fazie (`phase_pairs.wesl`, dane `ParticleSpec::phase_pairs`, losowane razem z T):
+//   N `phase_pairs=per_pair`: J i K mnożone przez J_ab i K_ab pary gatunków (sąsiad a, własny b);
+//   M `phase_lag=lag`: Δθ pomniejszone o przesunięcie α_ab (obroty), czyli interakcja niesymetryczna.
+// Bez obu opcji (domyślnie) fizyka jest ta sama co bez par.
 
 //@option overlap key=O: unweighted, weighted=OVERLAP_WEIGHTED
 //@option overlap_damp key=D: off, force=OVERLAP_DAMP
 //@option kernel key=L: shell, paper=KERNEL_PAPER
+//@option phase_pairs key=N: global, per_pair=PHASE_PAIRS
+//@option phase_lag key=M: off, lag=PHASE_LAG
 
 // Faza oscylatora (obroty, [0, 1)): losowa na starcie i po losowaniu (`init=random`), widoczna jako
 // przesunięcie odcienia cząstki (`//@hue`).
@@ -41,6 +48,7 @@
 
 import super::super::engine::types::Particle;
 import super::matrix::{Coeffs, load_coeffs, coeff_for};
+import super::phase_pairs::{PairRow, load_pair_row, pair_for};
 import super::nodes as nd;
 import super::behaviours::attraction;
 import super::behaviours::separation;
@@ -73,11 +81,12 @@ fn unpack_neighbour(v: vec4<f32>) -> Neighbour {
 // Dane własnej cząstki liczone raz na cząstkę, przed pętlą po sąsiadach.
 struct RuleSelf {
   coeffs: Coeffs,
+  pairs: PairRow,
   phase: f32,
 }
 
 fn prepare_self(p: Particle, m: Model) -> RuleSelf {
-  return RuleSelf(load_coeffs(p.species), m.phase);
+  return RuleSelf(load_coeffs(p.species), load_pair_row(p.species), m.phase);
 }
 
 // Akumulatory zachowań (sumy ważone wagą próbkowania).
@@ -99,14 +108,15 @@ fn accum_init() -> RuleAccum {
 // (1 bez próbkowania).
 fn pair_interact(self_p: Particle, other: Neighbour, delta: vec2<f32>, dist_sq: f32, rule_self: RuleSelf, weight: f32, accum: ptr<function, RuleAccum>) {
   let g = nd::pair_geom(delta, dist_sq);
-  let dphase = phase::delta(rule_self.phase, other.phase);
-  let coeff = coeff_for(rule_self.coeffs, other.species) + phase::coeff_term(dphase);
+  let pp = pair_for(rule_self.pairs, other.species);
+  let dphase = phase::delta(rule_self.phase, other.phase, pp);
+  let coeff = coeff_for(rule_self.coeffs, other.species) + phase::coeff_term(dphase, pp);
   (*accum).attraction = attraction::pair((*accum).attraction, g, coeff, weight);
   (*accum).separation = separation::pair((*accum).separation, g, weight);
   if self_p.species == other.species {
     (*accum).flock = flock::pair((*accum).flock, g, delta, other.vel, weight);
   }
-  (*accum).phase = phase::pair((*accum).phase, g, dphase, weight);
+  (*accum).phase = phase::pair((*accum).phase, g, dphase, weight, pp);
   (*accum).overlap = overlap::pair((*accum).overlap, g, weight);
 }
 
