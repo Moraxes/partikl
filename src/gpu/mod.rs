@@ -509,7 +509,8 @@ pub enum MotionBlur {
   /// Bez rozmycia (klawisz `` ` ``).
   #[default]
   Off = 0,
-  /// Miękki zanik wydłużonej elipsy wzdłuż osi, krycie ~1/wydłużenie (klawisz 1).
+  /// Splot dysku z jednoosiowym kernelem pudełkowym wzdłuż prędkości (długość: przemieszczenie na
+  /// takt × skala rozmycia); krycie liczone analitycznie w shaderze (klawisz 1).
   Elongation = 1,
   /// Akumulacja klatek: poprzednia klatka z mnożnikiem `accumulation::FADE` pod nową (klawisz 2).
   Accumulation = 2,

@@ -419,7 +419,7 @@ fn overlapping_particles_keep_order_regardless_of_buffer_order() {
   );
 }
 
-/// Rozmyte wydłużenie (motion blur 1): szybka cząstka jest narysowana i nadal wydłużona wzdłuż
+/// Rozmycie kierunkowe (motion blur 1): szybka cząstka jest narysowana i nadal wydłużona wzdłuż
 /// ruchu (zapalone piksele szersze w x niż w y), bez paniki w żadnym z trybów.
 #[test]
 fn elongation_blur_draws_fast_particle_stretched_along_motion() {

@@ -22,7 +22,8 @@ struct VertexOutput {
   @builtin(position) clip: vec4<f32>,
   @location(0) corner: vec2<f32>,
   @location(1) @interpolate(flat) species: u32,
-  // Wydłużenie elipsy (oś główna w promieniach), 1 dla okręgu.
+  // Wydłużenie elipsy (oś główna w promieniach), 1 dla okręgu. W trybie rozmycia 1: połowa
+  // długości kernela (przemieszczenia w czasie ekspozycji) w promieniach, 0 dla okręgu.
   @location(2) @interpolate(flat) stretch: f32,
 }
 
@@ -32,10 +33,11 @@ struct RenderParams {
   analytic_aa: f32,
   lag: f32,
   tick: f32,
-  // Tryb motion blur (`MotionBlur` w `src/gpu/mod.rs`): 0 wyłączony, 1 rozmyte wydłużenie,
+  // Tryb motion blur (`MotionBlur` w `src/gpu/mod.rs`): 0 wyłączony, 1 splot dysku z kernelem
+  // jednoosiowym wzdłuż prędkości,
   // i 2 akumulacja klatek (cząstki jak przy 0, zanik poprzedniej klatki robi `accumulation.rs`).
   motion_blur: u32,
-  // Skala rozmycia (`RenderQuality::blur_scale`): mnoży wydłużenie w trybie 1.
+  // Skala rozmycia (`RenderQuality::blur_scale`): mnoży długość kernela w trybie 1.
   blur_scale: f32,
 }
 
@@ -63,13 +65,27 @@ fn vertex(v: Vertex) -> VertexOutput {
   var axes = vec2<f32>(params.radius);
   var rot = vec2<f32>(1.0, 0.0);
   var stretch = 1.0;
+  // Mnożnik `corner` (jednostki promienia) do pozycji lokalnej: jedynka dla elipsy (narożnik
+  // opisuje wtedy okrąg jednostkowy), w trybie 1 rozmiar prostokąta quada w promieniach.
+  var extent = vec2<f32>(1.0);
+  let blur = params.motion_blur == MOTION_BLUR_ELONGATION;
+  if blur {
+    stretch = 0.0;
+  }
   if dot(p.vel, p.vel) > params.velocity_threshold {
     let speed_sq = dot(velocity, velocity);
-    let s = log2(2.0 + speed_sq);
-    axes = params.radius * vec2<f32>(s, 0.75 / s + 0.25);
-    stretch = s;
-    // Połowa kąta jako (sin, cos) bez trygonometrii, patrz `rotation_from_velocity`.
     let len = sqrt(speed_sq);
+    if blur {
+      // Kernel pudełkowy o długości `len` (przemieszczenie w czasie ekspozycji) wzdłuż ruchu:
+      // quad obejmuje dysk przesunięty o ±len/2.
+      stretch = 0.5 * len / params.radius;
+      extent = vec2<f32>(1.0 + stretch, 1.0);
+    } else {
+      let s = log2(2.0 + speed_sq);
+      axes = params.radius * vec2<f32>(s, 0.75 / s + 0.25);
+      stretch = s;
+    }
+    // Połowa kąta jako (sin, cos) bez trygonometrii, patrz `rotation_from_velocity`.
     var hv: vec2<f32>;
     if velocity.x >= 0.0 {
       hv = vec2<f32>(velocity.y, len + velocity.x);
@@ -81,7 +97,7 @@ fn vertex(v: Vertex) -> VertexOutput {
   }
   // Z wygładzaniem quad jest większy od okręgu o obrzeże na przejście krycia (poza okręgiem).
   let pad = select(1.0, AA_PAD, params.analytic_aa > 0.5);
-  let local = corner * pad * axes;
+  let local = corner * pad * extent * axes;
   // Interpolacja: pozycja sprzed `lag` sekund (cofnięcie wzdłuż prędkości). Prędkość nie zawija się na
   // torusie, więc tuż po zawinięciu cząstka jest rysowana poza światem, a nie pasem przez świat.
   let center = p.pos - params.lag * p.vel;
@@ -91,7 +107,7 @@ fn vertex(v: Vertex) -> VertexOutput {
   );
   var out: VertexOutput;
   out.clip = view.clip_from_world * vec4<f32>(world, 0.5 * layer(p.id), 1.0);
-  out.corner = corner * pad;
+  out.corner = corner * pad * extent;
   out.species = p.species;
   out.stretch = stretch;
   return out;
@@ -100,7 +116,25 @@ fn vertex(v: Vertex) -> VertexOutput {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let color = colors[in.species].rgb;
-  let d = length(in.corner);
+  var d = length(in.corner);
+  var conv = 1.0;
+  if params.motion_blur == MOTION_BLUR_ELONGATION {
+    // `corner` to pozycja w promieniach we współrzędnych (wzdłuż ruchu, w poprzek). Obraz to splot
+    // dysku z kernelem pudełkowym o połowie długości `hl`: piksel jest pokryty przez dysk
+    // przesunięty o t ∈ [-hl, hl] dla t ∈ [u - h, u + h], h = √(1 - v²) (cięciwa dysku), więc
+    // krycie = długość części wspólnej obu przedziałów / (2·hl). Krycie spada, im dłuższy kernel
+    // (jak przy prawdziwej ekspozycji).
+    let hl = in.stretch;
+    let u = in.corner.x;
+    let v = in.corner.y;
+    if hl > 1.0e-3 {
+      let h = sqrt(max(1.0 - v * v, 0.0));
+      let overlap = max(min(u + h, hl) - max(u - h, -hl), 0.0);
+      conv = min(overlap / (2.0 * hl), 1.0);
+    }
+    // Odległość od odcinka środków (nośnik splotu to kapsuła): do wygładzenia krawędzi.
+    d = length(vec2<f32>(max(abs(u) - hl, 0.0), v));
+  }
   var coverage: f32;
   if params.analytic_aa > 0.5 {
     // Krycie piksela z odległości od krawędzi okręgu (w jednostkach promienia): pełne w
@@ -114,14 +148,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     coverage = 1.0;
   }
   if params.motion_blur == MOTION_BLUR_ELONGATION {
-    // Miękki zanik od środka elipsy ku krańcom (rozmycie wzdłuż ruchu), tym silniejszy, im
-    // bardziej wydłużona cząstka; krycie dzielone przez wydłużenie, żeby szybka cząstka (większa
-    // powierzchnia) nie była jaśniejsza od wolnej.
-    let w = clamp(in.stretch - 1.0, 0.0, 1.0);
-    let fade = mix(1.0, 1.0 - d * d, w);
-    coverage = coverage * fade / mix(1.0, in.stretch, w);
+    return vec4<f32>(color, coverage * conv);
   }
-  if params.analytic_aa > 0.5 || params.motion_blur == MOTION_BLUR_ELONGATION {
+  if params.analytic_aa > 0.5 {
     return vec4<f32>(color, coverage);
   }
   return vec4<f32>(color, 1.0);
