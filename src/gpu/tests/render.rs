@@ -381,7 +381,10 @@ fn overlapping_particles_keep_order_regardless_of_buffer_order() {
     world,
     Some(Offscreen {
       size,
-      quality: RenderQuality::default(),
+      quality: RenderQuality {
+        motion_blur: MotionBlur::Off,
+        ..RenderQuality::default()
+      },
       app_colors: true,
       real_time: false,
     }),
@@ -489,6 +492,7 @@ fn accumulation_leaves_fading_trail_and_keeps_static_scene_stable() {
   let size = (world * 2.0).as_uvec2();
   let accumulation = RenderQuality {
     motion_blur: MotionBlur::Accumulation,
+    blur_scale: 1.0,
     ..RenderQuality::default()
   };
   // Szybka cząstka (4 jednostki na takt, elipsa do ok. ±8,3 wzdłuż x) w środku świata.
@@ -545,7 +549,10 @@ fn accumulation_leaves_fading_trail_and_keeps_static_scene_stable() {
     still_count,
     "nieruchoma scena zmienia się z czasem"
   );
-  harness.set_quality(RenderQuality::default());
+  harness.set_quality(RenderQuality {
+    motion_blur: MotionBlur::Off,
+    ..RenderQuality::default()
+  });
   assert_eq!(
     lit(&frames(&mut harness, 4), -100.0..100.0).0,
     still_count,
@@ -600,7 +607,10 @@ fn accumulation_leaves_fading_trail_and_keeps_static_scene_stable() {
     lit(&before_off, near(second)).0 > 0,
     "z akumulacją: brak śladu po przeskoku"
   );
-  harness.set_quality(RenderQuality::default());
+  harness.set_quality(RenderQuality {
+    motion_blur: MotionBlur::Off,
+    ..RenderQuality::default()
+  });
   harness.update();
   harness.set_quality(accumulation);
   assert_eq!(

@@ -508,9 +508,9 @@ fn motion_blur_keys_select_mode() {
   }
 }
 
-/// `=` powiększa, `-` zmniejsza skalę rozmycia; skala nie wychodzi poza zakres.
+/// `=` powiększa, `-` zmniejsza skalę rozmycia; skala nie ma ograniczeń (zawsze dodatnia).
 #[test]
-fn blur_scale_keys_change_scale_within_range() {
+fn blur_scale_keys_change_scale_without_limits() {
   let mut app = input_app();
   app.add_systems(Update, handle_keyboard_input);
   app.update();
@@ -524,8 +524,13 @@ fn blur_scale_keys_change_scale_within_range() {
   for _ in 0..50 {
     tap_key(&mut app, KeyCode::Minus);
   }
-  assert!(scale(&app) > 0.0);
   let low = scale(&app);
+  assert!(low > 0.0);
   tap_key(&mut app, KeyCode::Minus);
-  assert_eq!(scale(&app), low);
+  assert!(scale(&app) < low);
+  let before = scale(&app);
+  for _ in 0..50 {
+    tap_key(&mut app, KeyCode::Equal);
+  }
+  assert!(scale(&app) > before);
 }
