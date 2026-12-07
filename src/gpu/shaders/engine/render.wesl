@@ -42,6 +42,9 @@ struct RenderParams {
   motion_blur: u32,
   // Skala rozmycia (`RenderQuality::blur_scale`): mnoży długość kernela w trybie 1.
   blur_scale: f32,
+  // Udział odcienia z pola modelu w kolorze (`RenderQuality::hue_mix`, mieszanie w OKLab ze
+  // zachowaną jasnością gatunku): 0 to sam kolor gatunku, 1 to w pełni odcień z pola.
+  hue_mix: f32,
   // Słowo pola odcienia w modelu cząstki (`//@hue` w regułach), `NO_HUE`: kolor z palety gatunków.
   hue_word: u32,
   // Słowa modelu na cząstkę.
@@ -49,9 +52,6 @@ struct RenderParams {
 }
 
 const NO_HUE: u32 = 0xffffffffu;
-// Udział odcienia z fazy w kolorze (mieszanie w OKLab ze zachowaną jasnością gatunku): 0 to sam kolor
-// gatunku, 1 to w pełni odcień z fazy.
-const HUE_MIX: f32 = 0.25;
 // Chroma koloru docelowego dla gatunków prawie szarych (wtedy sam odcień z fazy byłby niewidoczny).
 const HUE_MIN_CHROMA: f32 = 0.12;
 const TAU: f32 = 6.2831853;
@@ -83,7 +83,7 @@ fn oklab_to_linear(lab: vec3<f32>) -> vec3<f32> {
   );
 }
 
-// Kolor cząstki `index`: kolor gatunku z palety, a przy polu odcienia przesunięty o `HUE_MIX` w
+// Kolor cząstki `index`: kolor gatunku z palety, a przy polu odcienia przesunięty o `params.hue_mix` w
 // stronę odcienia z pola modelu (część ułamkowa wartości to pełne koło barw). Mieszanie w OKLab
 // z jasnością i chromą gatunku w celu, więc jasność zostaje jasnością gatunku.
 fn particle_color(index: u32, species: u32) -> vec3<f32> {
@@ -96,7 +96,7 @@ fn particle_color(index: u32, species: u32) -> vec3<f32> {
   let chroma = max(length(lab.yz), HUE_MIN_CHROMA);
   let angle = TAU * phase;
   let target_lab = vec3<f32>(lab.x, chroma * cos(angle), chroma * sin(angle));
-  return clamp(oklab_to_linear(mix(lab, target_lab, HUE_MIX)), vec3<f32>(0.0), vec3<f32>(1.0));
+  return clamp(oklab_to_linear(mix(lab, target_lab, params.hue_mix)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 const MOTION_BLUR_ELONGATION: u32 = 1u;

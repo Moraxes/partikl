@@ -668,6 +668,29 @@ fn blur_scale_keys_change_scale_without_limits() {
   assert!(scale(&app) > before);
 }
 
+/// `'` zwiększa, `;` zmniejsza udział odcienia z fazy w kolorze; zostaje w [0, 1].
+#[test]
+fn hue_mix_keys_change_phase_colour_within_limits() {
+  let mut app = input_app();
+  app.add_systems(Update, handle_keyboard_input);
+  app.update();
+  let mix = |app: &App| app.world().resource::<RenderQuality>().hue_mix;
+  let start = mix(&app);
+  tap_key(&mut app, KeyCode::Quote);
+  assert!(mix(&app) > start);
+  tap_key(&mut app, KeyCode::Semicolon);
+  tap_key(&mut app, KeyCode::Semicolon);
+  assert!(mix(&app) < start);
+  for _ in 0..50 {
+    tap_key(&mut app, KeyCode::Semicolon);
+  }
+  assert_eq!(mix(&app), 0.0);
+  for _ in 0..50 {
+    tap_key(&mut app, KeyCode::Quote);
+  }
+  assert_eq!(mix(&app), 1.0);
+}
+
 /// `]` mnoży promień jądra R = kernel_middle + kernel_width przez 1.25, `[` dzieli; razem z nim
 /// wzrok i skala odpychania, a promienie cząstki zostają. R w granicach [10, `MAX_REACH`].
 #[test]

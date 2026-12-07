@@ -322,6 +322,7 @@ fn pause_freezes_interpolation_lag() {
       tick: DELTA_TIME as f32,
       motion_blur: 0,
       blur_scale: 1.0,
+      hue_mix: 0.0,
       hue_word: crate::gpu::material::NO_HUE,
       model_words: 0,
     },
