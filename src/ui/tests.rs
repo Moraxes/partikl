@@ -1,6 +1,7 @@
 use super::*;
 use crate::gpu::{
-  DEFAULT_MAX_CANDIDATES, RerollColors, RerollMatrix, RerollPhases, RerollState, Substeps,
+  DEFAULT_MAX_CANDIDATES, RerollColors, RerollMatrix, RerollPhaseParams, RerollPhaseValues,
+  Substeps, ZeroMatrix,
 };
 use crate::ui::test_util::*;
 use bevy::camera::{OrthographicProjection, Projection};
@@ -452,82 +453,156 @@ fn input_without_window_or_camera_does_not_panic() {
   app.update();
 }
 
-/// Odebrane prośby o losowanie: [macierz, cząstki, kolory].
-#[derive(Resource, Default)]
-struct Rerolls([usize; 4]);
+/// Odebrane prośby o losowanie.
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
+struct Rerolls {
+  matrix: usize,
+  colors: usize,
+  zero_matrix: usize,
+  /// (losowanie, zerowanie) parametrów faz.
+  params: (usize, usize),
+  /// (losowanie, zerowanie) wartości faz.
+  values: (usize, usize),
+}
 
 fn count_rerolls(
   mut matrix: MessageReader<RerollMatrix>,
-  mut state: MessageReader<RerollState>,
   mut colors: MessageReader<RerollColors>,
-  mut phases: MessageReader<RerollPhases>,
+  mut zero_matrix: MessageReader<ZeroMatrix>,
+  mut params: MessageReader<RerollPhaseParams>,
+  mut values: MessageReader<RerollPhaseValues>,
   mut seen: ResMut<Rerolls>,
 ) {
-  let counts = [
-    matrix.read().count(),
-    state.read().count(),
-    colors.read().count(),
-    phases.read().count(),
-  ];
-  for (total, count) in seen.0.iter_mut().zip(counts) {
-    *total += count;
+  seen.matrix += matrix.read().count();
+  seen.colors += colors.read().count();
+  seen.zero_matrix += zero_matrix.read().count();
+  for request in params.read() {
+    if request.zero {
+      seen.params.1 += 1;
+    } else {
+      seen.params.0 += 1;
+    }
+  }
+  for request in values.read() {
+    if request.zero {
+      seen.values.1 += 1;
+    } else {
+      seen.values.0 += 1;
+    }
   }
 }
 
-#[test]
-fn r_t_y_and_p_request_rerolls() {
+fn reroll_app() -> App {
   let mut app = input_app();
   app
     .init_resource::<Rerolls>()
     .add_systems(Update, (handle_keyboard_input, count_rerolls).chain());
+  app
+}
+
+/// R: nowa macierz i kolory (bez faz); T: parametry faz; Y: wartości faz; P i inne nic.
+#[test]
+fn r_t_y_request_rerolls_and_p_does_nothing() {
+  let mut app = reroll_app();
   for (key, expected) in [
-    // [macierz, cząstki, kolory, fazy]; R: nowa macierz, kolory i fazy.
-    (KeyCode::KeyR, [1, 0, 1, 1]),
-    (KeyCode::KeyT, [0, 1, 0, 0]),
-    (KeyCode::KeyY, [0, 0, 1, 0]),
-    (KeyCode::KeyP, [0, 0, 0, 1]),
-    (KeyCode::KeyB, [0, 0, 0, 0]),
+    (
+      KeyCode::KeyR,
+      Rerolls {
+        matrix: 1,
+        colors: 1,
+        ..Rerolls::default()
+      },
+    ),
+    (
+      KeyCode::KeyT,
+      Rerolls {
+        params: (1, 0),
+        ..Rerolls::default()
+      },
+    ),
+    (
+      KeyCode::KeyY,
+      Rerolls {
+        values: (1, 0),
+        ..Rerolls::default()
+      },
+    ),
+    (KeyCode::KeyP, Rerolls::default()),
+    (KeyCode::KeyB, Rerolls::default()),
   ] {
     *app.world_mut().resource_mut::<Rerolls>() = Rerolls::default();
     tap_key(&mut app, key);
-    assert_eq!(app.world().resource::<Rerolls>().0, expected, "{key:?}");
+    assert_eq!(*app.world().resource::<Rerolls>(), expected, "{key:?}");
   }
 }
 
-/// Przy regułach z fazą HUD pokazuje parametry faz losowane klawiszem P; przy wbudowanych nie.
+/// Ctrl+R/T/Y zeruje to, co litera losuje, a goła litera nie działa przy wciśniętym Ctrl.
 #[test]
-fn hud_shows_phase_params_only_with_phase_rules() {
+fn ctrl_r_t_y_zero_what_the_letter_rerolls() {
+  for ctrl in [KeyCode::ControlLeft, KeyCode::ControlRight] {
+    let mut app = reroll_app();
+    for (key, expected) in [
+      (
+        KeyCode::KeyR,
+        Rerolls {
+          zero_matrix: 1,
+          ..Rerolls::default()
+        },
+      ),
+      (
+        KeyCode::KeyT,
+        Rerolls {
+          params: (0, 1),
+          ..Rerolls::default()
+        },
+      ),
+      (
+        KeyCode::KeyY,
+        Rerolls {
+          values: (0, 1),
+          ..Rerolls::default()
+        },
+      ),
+    ] {
+      *app.world_mut().resource_mut::<Rerolls>() = Rerolls::default();
+      app
+        .world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(ctrl);
+      tap_key(&mut app, key);
+      app
+        .world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(ctrl);
+      assert_eq!(
+        *app.world().resource::<Rerolls>(),
+        expected,
+        "{ctrl:?}+{key:?}"
+      );
+    }
+  }
+}
+
+/// HUD zawsze pokazuje parametry faz (J, K, rozrzut), też przy wbudowanych regułach.
+#[test]
+fn hud_shows_phase_params() {
   let params = RuleParams {
     phase_attraction: 1.0,
     phase_coupling: -0.75,
     frequency_spread: 0.5,
     ..RuleParams::default()
   };
-  let phase_rules = RuleSchema::parse("//@field phase: f32 shared init=random").unwrap();
-  let options = SimOptions::default();
-  let quality = RenderQuality::default();
   let text = hud_text(
     None,
     None,
-    &phase_rules,
-    &options,
-    &quality,
-    256,
-    1,
-    Some(&params),
-  );
-  assert!(text.contains("J 1.00  K -0.75  spread 0.50  P"), "{text}");
-  let builtin = hud_text(
-    None,
-    None,
     &builtin_schema(),
-    &options,
-    &quality,
+    &SimOptions::default(),
+    &RenderQuality::default(),
     256,
     1,
     Some(&params),
   );
-  assert!(!builtin.contains("spread"), "{builtin}");
+  assert!(text.contains("J 1.00  K -0.75  spread 0.50"), "{text}");
 }
 
 #[test]
@@ -543,8 +618,11 @@ fn hud_lists_reroll_keys() {
     None,
   );
   assert!(text.contains("new matrix  R"), "{text}");
-  assert!(text.contains("new particles  T"), "{text}");
-  assert!(text.contains("new colors  Y"), "{text}");
+  assert!(text.contains("phase params  T"), "{text}");
+  assert!(text.contains("phases  Y"), "{text}");
+  assert!(text.contains("^ zero"), "{text}");
+  assert!(!text.contains("new particles"), "{text}");
+  assert!(!text.contains("new colors"), "{text}");
 }
 
 /// Backquote, 1 i 2 wybierają tryb rozmycia ruchu.

@@ -4,8 +4,8 @@
 //!
 //! Podział: `engine` (siatka, torus, próbkowanie, wsparcie harnessu; reguły diagnostyczne i wyrocznia
 //! brute force), `default_rules` (wyrocznia f64 dla fizyki `rules/default_rules.wesl`), `render`
-//! (rysowanie do obrazu), `rules` (źródło modułu reguł: plik, przeładowanie), `swarmalators`
-//! (reguły faz `rules/swarmalators.wesl`: inicjalizacja, sprzężenie, kolor z fazy). Wspólne pomocnicze są tutaj.
+//! (rysowanie do obrazu), `rules` (źródło modułu reguł: plik, przeładowanie), `phases`
+//! (faza w `rules/default_rules.wesl`: inicjalizacja, sprzężenie, kolor z fazy). Wspólne pomocnicze są tutaj.
 
 use super::compute::{EngineUniforms, RuleParams};
 use super::headless::Harness;
@@ -19,12 +19,12 @@ mod default_rules;
 mod engine;
 mod force_scales;
 mod macro_stats;
+mod phases;
 mod record;
 mod render;
 mod rules;
 mod shaders;
 mod stats;
-mod swarmalators;
 
 const WORLD: Vec2 = Vec2::new(500.0, 330.0);
 

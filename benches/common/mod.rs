@@ -50,7 +50,7 @@ pub fn particle_spec(types: usize, seed: u64) -> ParticleSpec {
 /// Flagi wspólne dla benchów: opcje reguł i częściowe nadpisanie parametrów (`#[command(flatten)]`).
 #[derive(Args, Debug, Clone, Default)]
 pub struct SimArgs {
-  /// Plik reguł `.wesl` zamiast wbudowanych, np. `--rules src/gpu/shaders/rules/swarmalators.wesl`;
+  /// Plik reguł `.wesl` zamiast wbudowanych, np. `--rules src/gpu/shaders/rules/default_rules.wesl`;
   /// `--option` odnosi się wtedy do opcji tego pliku.
   #[arg(long, value_name = "PATH")]
   pub rules: Option<PathBuf>,

@@ -121,18 +121,75 @@ fn random_phase_params_stay_in_range_and_keep_the_rest() {
   );
 }
 
-/// Losowanie faz (P) zmienia od razu tylko parametry faz: macierz bez przejścia i bez zmian.
+/// Losowanie parametrów faz (T) zmienia od razu tylko parametry faz: macierz bez przejścia i bez zmian.
 #[test]
-fn reroll_phases_changes_only_phase_params_at_once() {
+fn reroll_phase_params_changes_only_phase_params_at_once() {
   let mut app = app();
   let from = matrix(&app);
   let params = app.world().resource::<ParticleSpec>().params;
-  app.world_mut().write_message(RerollPhases);
+  app
+    .world_mut()
+    .write_message(RerollPhaseParams { zero: false });
   app.update();
   assert_only_phase_params_changed(&app, params);
   assert!(app.world().resource::<Changed>().spec);
   assert_eq!(target(&app), None, "bez przejścia macierzy");
   assert_eq!(matrix(&app), from);
+}
+
+/// Ctrl+T: parametry faz (J, K, rozrzut) na zero od razu, reszta parametrów i macierz bez zmian.
+#[test]
+fn zero_phase_params_zero_only_phase_params_at_once() {
+  let mut app = app();
+  app
+    .world_mut()
+    .write_message(RerollPhaseParams { zero: false });
+  app.update();
+  let from = matrix(&app);
+  let before = app.world().resource::<ParticleSpec>().params;
+  assert_ne!(before.phase_attraction, 0.0);
+  app
+    .world_mut()
+    .write_message(RerollPhaseParams { zero: true });
+  app.update();
+  let after = app.world().resource::<ParticleSpec>().params;
+  assert_eq!(
+    (
+      after.phase_attraction,
+      after.phase_coupling,
+      after.frequency_spread
+    ),
+    (0.0, 0.0, 0.0)
+  );
+  assert_eq!(after, zero_phase_params(before));
+  assert_eq!(after.friction, before.friction);
+  assert_eq!(target(&app), None, "bez przejścia macierzy");
+  assert_eq!(matrix(&app), from);
+}
+
+/// Ctrl+R: macierz przechodzi płynnie do zer, parametry bez zmian.
+#[test]
+fn zero_matrix_moves_gradually_to_zeros() {
+  let mut app = app();
+  let from = matrix(&app);
+  let params = app.world().resource::<ParticleSpec>().params;
+  app.world_mut().write_message(ZeroMatrix);
+  app.update();
+  assert_eq!(matrix(&app), from, "klatka naciśnięcia");
+  let to = target(&app).expect("przejście");
+  assert!(to.iter().all(|c| *c == 0.0));
+
+  frames(&mut app, 5);
+  let midway = matrix(&app);
+  assert_ne!(midway, from);
+  assert_ne!(midway, to);
+  frames(&mut app, 6);
+  assert!(
+    matrix(&app).iter().all(|c| *c == 0.0),
+    "po sekundzie same zera"
+  );
+  assert_eq!(target(&app), None);
+  assert_eq!(app.world().resource::<ParticleSpec>().params, params);
 }
 
 #[test]

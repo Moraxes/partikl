@@ -11,14 +11,20 @@ const ORDER_CELL: f32 = 20.0;
 const PHASE_SORTED: f64 = 0.5;
 
 fn rules() -> RuleSource {
-  RuleSource::File(
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/gpu/shaders/rules/swarmalators.wesl"),
-  )
+  RuleSource::Builtin
+}
+
+/// Bez wyrównania i spójności stada: zostają siły macierzy, separacja i faza (stany z pracy
+/// O'Keeffe'a).
+fn without_flock(mut spec: ParticleSpec) -> ParticleSpec {
+  spec.params.alignment_rate = 0.0;
+  spec.params.cohesion_stiffness = 0.0;
+  spec
 }
 
 /// Bez sił z macierzy (cząstki prawie stoją), sprzężenie faz `coupling` i częstość własna `omega`.
 fn phase_spec(coupling: f32, omega: f32) -> ParticleSpec {
-  let mut spec = zero_forces(spec(&mut StdRng::seed_from_u64(5), 3));
+  let mut spec = without_flock(zero_forces(spec(&mut StdRng::seed_from_u64(5), 3)));
   spec.params.phase_coupling = coupling;
   spec.params.natural_frequency = omega;
   spec
@@ -98,7 +104,7 @@ fn coupling_sign_decides_local_synchrony() {
     let (state, phases) = harness.run_with_model::<f32>(0);
     let start = local_order(&state, &phases);
     let (state, phases) = harness.run_with_model::<f32>(steps);
-    assert_invariants(&state, WORLD, "swarmalatory");
+    assert_invariants(&state, WORLD, "fazy");
     orders.push((coupling, start, local_order(&state, &phases)));
     drop(harness);
   }
@@ -127,7 +133,7 @@ const CLOSE: f32 = 10.0;
 /// Jeden gatunek przyciągający się współczynnikiem 300, człon fazowy J = 2, bez sprzężenia faz
 /// (K = 0): o ruchu decyduje różnica faz, a fazy się nie zmieniają.
 fn phase_sorting_spec() -> ParticleSpec {
-  let mut spec = spec(&mut StdRng::seed_from_u64(5), 1);
+  let mut spec = without_flock(spec(&mut StdRng::seed_from_u64(5), 1));
   spec.interactions[0].force_coeffs[0] = 300.0;
   spec.params.phase_attraction = 2.0;
   spec.params.phase_coupling = 0.0;
@@ -214,7 +220,10 @@ fn phase_term_sorts_neighbours_by_phase() {
 /// częstości (nastawa „aktywna”) zachowuje niezmienniki stanu.
 #[test]
 fn paper_kernel_keeps_invariants() {
-  let mut spec = crate::loading::generate_particle_spec(&mut StdRng::seed_from_u64(1), 3);
+  let mut spec = without_flock(crate::loading::generate_particle_spec(
+    &mut StdRng::seed_from_u64(1),
+    3,
+  ));
   spec.params.phase_attraction = 1.0;
   spec.params.phase_coupling = -0.75;
   spec.params.frequency_spread = 0.5;
@@ -230,10 +239,10 @@ fn paper_kernel_keeps_invariants() {
   }
 }
 
-/// Losowanie faz (P, R) daje od nowa losowe fazy i nowe parametry faz, bez ruszania pozycji
-/// cząstek i macierzy: po synchronizacji (wszystkie fazy zero) fazy znów pokrywają [0, 1).
+/// Losowanie wartości faz (Y) daje od nowa losowe fazy, bez ruszania pozycji cząstek, macierzy
+/// i parametrów faz: po synchronizacji (wszystkie fazy zero) fazy znów pokrywają [0, 1).
 #[test]
-fn reroll_phases_randomizes_phases_and_keeps_particles() {
+fn reroll_phase_values_randomizes_phases_and_keeps_particles() {
   let Some(mut harness) = harness(phase_spec(0.0, 0.0)) else {
     return;
   };
@@ -242,16 +251,15 @@ fn reroll_phases_randomizes_phases_and_keeps_particles() {
   assert!(zeros.iter().all(|&p| p == 0.0));
   let epoch = harness.world().resource::<GpuSim>().state_epoch;
   let spec = harness.world().resource::<ParticleSpec>().clone();
-  harness.world().write_message(RerollPhases);
+  harness
+    .world()
+    .write_message(RerollPhaseValues { zero: false });
   let (after, phases) = harness.run_with_model::<f32>(0);
   assert_eq!(after, before, "pozycje cząstek bez zmian");
   assert_eq!(harness.world().resource::<GpuSim>().state_epoch, epoch);
   let rolled = harness.world().resource::<ParticleSpec>();
   assert_eq!(rolled.flat_matrix(), spec.flat_matrix());
-  assert_ne!(
-    (rolled.params.phase_attraction, rolled.params.phase_coupling),
-    (spec.params.phase_attraction, spec.params.phase_coupling)
-  );
+  assert_eq!(rolled.params, spec.params, "parametry faz bez zmian");
   let low = phases.iter().filter(|&&p| p < 0.25).count();
   let high = phases.iter().filter(|&&p| p >= 0.75).count();
   assert!(
@@ -260,13 +268,51 @@ fn reroll_phases_randomizes_phases_and_keeps_particles() {
   );
 }
 
-/// Z `//@hue` cząstki mają kolor z fazy: na obrazie są odcienie z całego koła barw, choć
-/// gatunek jest jeden (paleta testowa jest biała).
+/// Ctrl+Y: wszystkie fazy na zero, pozycje cząstek bez zmian.
 #[test]
-fn hue_comes_from_phase() {
+fn zero_phase_values_zero_every_phase_and_keep_particles() {
+  let Some(mut harness) = harness(phase_spec(0.0, 0.0)) else {
+    return;
+  };
+  let (before, phases) = harness.run_with_model::<f32>(0);
+  assert!(phases.iter().any(|&p| p != 0.0), "fazy startują losowo");
+  harness
+    .world()
+    .write_message(RerollPhaseValues { zero: true });
+  let (after, phases) = harness.run_with_model::<f32>(0);
+  assert_eq!(after, before, "pozycje cząstek bez zmian");
+  assert!(phases.iter().all(|&p| p == 0.0));
+}
+
+/// Z `//@hue` kolor gatunku jest przesuwany fazą: cząstki jednego gatunku z różnymi fazami mają
+/// różne kolory, a każdy kolor zostaje bliżej koloru własnego gatunku niż innych gatunków.
+/// Jakościowo: bez wartości kolorów, tylko porównania.
+#[test]
+fn hue_shifts_species_colour_by_phase() {
+  const TYPES: usize = 3;
+  const PHASES: usize = 8;
   let world = Vec2::new(200.0, 120.0);
-  let particles = initial_particles(2_000, 1, world, &mut StdRng::seed_from_u64(8));
-  let spec = zero_forces(spec(&mut StdRng::seed_from_u64(1), 1));
+  // Nieruchome cząstki w siatce: wiersz to gatunek, kolumna to faza; środek cząstki to jej piksel.
+  let mut particles = Vec::new();
+  let mut phases = Vec::new();
+  let mut cells = Vec::new();
+  for species in 0..TYPES {
+    for k in 0..PHASES {
+      let pos = Vec2::new(-70.0 + 20.0 * k as f32, -30.0 + 30.0 * species as f32);
+      particles.push(GpuParticle {
+        pos: pos.to_array(),
+        vel: [0.0, 0.0],
+        species: species as u32,
+        id: particles.len() as u32,
+      });
+      phases.push(k as f32 / PHASES as f32);
+      cells.push((species, pos));
+    }
+  }
+  let mut spec = without_flock(zero_forces(spec(&mut StdRng::seed_from_u64(1), TYPES)));
+  // Bez separacji i rozsuwania cząstki stoją dokładnie pod swoimi pikselami.
+  spec.params.separation_stiffness = 0.0;
+  spec.params.repulsion_radius = 0.0;
   let size = (world * 2.0).as_uvec2();
   let Some(mut harness) = Harness::with_rules_render(
     rules(),
@@ -277,30 +323,64 @@ fn hue_comes_from_phase() {
     Offscreen {
       size,
       quality: RenderQuality::default(),
-      app_colors: false,
+      app_colors: true,
       real_time: false,
     },
   ) else {
     return;
   };
+  // Gatunki o wyraźnie różnych odcieniach (losowa paleta aplikacji bywa wąska, np. 20° między
+  // sąsiednimi), żeby test sprawdzał przesunięcie, a nie wąską paletę.
+  let palette: Vec<Color> = [25.0, 145.0, 265.0]
+    .map(|hue| Color::from(Oklcha::lch(0.7, 0.15, hue)))
+    .to_vec();
+  harness.set_colors(&palette);
+  harness.set_model(phases);
   for _ in 0..6 {
     harness.update();
   }
   let pixels = harness.target_pixels();
-  // Odcienie wyraźnie kolorowych pikseli w 12 przedziałach koła barw.
-  let mut bins = [0u32; 12];
-  for px in pixels.as_chunks::<4>().0 {
-    let c = Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32) / 255.0;
-    let color = Color::srgb(c.x, c.y, c.z);
-    let hsv = Hsva::from(color);
-    if hsv.value > 0.3 && hsv.saturation > 0.3 {
-      bins[((hsv.hue / 30.0) as usize).min(11)] += 1;
+  let pixel_color = |pos: Vec2| {
+    let x = ((pos.x + world.x / 2.0) * 2.0) as u32;
+    let y = ((world.y / 2.0 - pos.y) * 2.0) as u32;
+    let i = ((y * size.x + x) * 4) as usize;
+    let rgb = Vec3::new(pixels[i] as f32, pixels[i + 1] as f32, pixels[i + 2] as f32) / 255.0;
+    Oklaba::from(Color::srgb(rgb.x, rgb.y, rgb.z).to_linear())
+  };
+  let distance =
+    |a: Oklaba, b: Oklaba| Vec3::new(a.lightness - b.lightness, a.a - b.a, a.b - b.b).length();
+  let palette: Vec<Oklaba> = palette
+    .into_iter()
+    .map(|c| Oklaba::from(c.to_linear()))
+    .collect();
+  let colors: Vec<(usize, Oklaba)> = cells
+    .iter()
+    .map(|&(s, pos)| (s, pixel_color(pos)))
+    .collect();
+  for species in 0..TYPES {
+    let own: Vec<Oklaba> = colors
+      .iter()
+      .filter(|(s, _)| *s == species)
+      .map(|(_, c)| *c)
+      .collect();
+    let spread = own
+      .iter()
+      .flat_map(|a| own.iter().map(move |b| distance(*a, *b)))
+      .fold(0.0f32, f32::max);
+    assert!(
+      spread > 0.01,
+      "gatunek {species}: fazy nie zmieniają koloru"
+    );
+    for color in own {
+      let nearest = (0..TYPES)
+        .min_by(|&a, &b| distance(color, palette[a]).total_cmp(&distance(color, palette[b])))
+        .unwrap();
+      assert_eq!(
+        nearest, species,
+        "kolor gatunku {species} bliższy gatunku {nearest}"
+      );
     }
   }
-  assert!(
-    bins.iter().filter(|&&b| b > 20).count() >= 10,
-    "za mało odcieni na obrazie: {bins:?}"
-  );
 }
 
 /// Bufor modelu: losowe są tylko pola `init=random`, reszta słów to zero.
@@ -333,24 +413,26 @@ fn model_words_randomize_only_marked_fields() {
   );
 }
 
-/// Klatki nastaw swarmalatorów do obejrzenia (bez okna): świat i obraz jak ekran aplikacji
+/// Klatki nastaw faz do obejrzenia (bez okna): świat i obraz jak ekran aplikacji
 /// (1512×982), 100k cząstek, kolory z fazy. Dla każdej nastawy i macierzy (z aplikacji, ziarno 1,
-/// oraz jednolite przyciąganie) obraz PPM po `SWARM_SECONDS` (20) sekundach symulacji: wszystkie
+/// oraz jednolite przyciąganie) obraz PPM po `PHASE_SECONDS` (20) sekundach symulacji: wszystkie
 /// nastawy z jądrem `shell` (`{macierz}-{nastawa}.ppm`) i sync, phase_wave, active z jądrem `paper`
 /// (`{macierz}-paper-{nastawa}.ppm`).
 ///
-/// `SWARM_OUT=/tmp/swarm gate-run --resource cargo --resource gpu -- cargo test --release swarmalator_frames -- --ignored --nocapture`
+/// Stado (wyrównanie i spójność) wyłączone, jak w pracy O'Keeffe'a.
+///
+/// `PHASE_OUT=.cache/frames gate-run --resource cargo --resource gpu -- cargo test --release phase_frames -- --ignored --nocapture`
 #[test]
 #[ignore]
-fn swarmalator_frames() {
+fn phase_frames() {
   use std::io::Write as _;
-  let Ok(out) = std::env::var("SWARM_OUT") else {
-    eprintln!("SWARM_OUT nie ustawione, pomijam");
+  let Ok(out) = std::env::var("PHASE_OUT") else {
+    eprintln!("PHASE_OUT nie ustawione, pomijam");
     return;
   };
   let out = PathBuf::from(out);
   std::fs::create_dir_all(&out).unwrap();
-  let seconds: u64 = std::env::var("SWARM_SECONDS").map_or(20, |s| s.parse().unwrap());
+  let seconds: u64 = std::env::var("PHASE_SECONDS").map_or(20, |s| s.parse().unwrap());
   let size = UVec2::new(1512, 982);
   let world = size.as_vec2();
   // (nazwa, J, K, rozrzut ω)
@@ -376,7 +458,7 @@ fn swarmalator_frames() {
   let runs: Vec<_> = runs.collect();
   for (matrix, base) in [("app", &app), ("uniform", &uniform)] {
     for &(kernel, (name, j, k, spread)) in &runs {
-      let mut spec = base.clone();
+      let mut spec = without_flock(base.clone());
       spec.params.phase_attraction = j;
       spec.params.phase_coupling = k;
       spec.params.frequency_spread = spread;

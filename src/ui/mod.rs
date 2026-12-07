@@ -9,8 +9,8 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowMode};
 
 use crate::args::ProgramArgs;
 use crate::gpu::{
-  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollPhases, RerollState, RuleParams,
-  SIM_SPEED, SamplingCap, Substeps,
+  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollPhaseParams, RerollPhaseValues,
+  RuleParams, SIM_SPEED, SamplingCap, Substeps, ZeroMatrix,
 };
 use crate::options::{RuleSchema, SimOptions, SimState};
 use crate::spec::ParticleSpec;
@@ -128,18 +128,15 @@ pub fn hud_text(
   let radius = params.map_or(String::new(), |p| {
     format!("radius {:.0}  [ ]\n", p.kernel_middle + p.kernel_width)
   });
-  // Parametry faz (losowane klawiszem P, z nową macierzą też R) przy regułach z fazą
-  // (swarmalatory).
-  let phases = params
-    .filter(|_| schema.fields.iter().any(|f| f.name == "phase"))
-    .map_or(String::new(), |p| {
-      format!(
-        "J {:.2}  K {:.2}  spread {:.2}  P\n",
-        p.phase_attraction, p.phase_coupling, p.frequency_spread
-      )
-    });
+  // Parametry faz (losowane klawiszem T).
+  let phases = params.map_or(String::new(), |p| {
+    format!(
+      "J {:.2}  K {:.2}  spread {:.2}\n",
+      p.phase_attraction, p.phase_coupling, p.frequency_spread
+    )
+  });
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\n{radius}hdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\n{phases}new matrix  R\nnew particles  T\nnew colors  Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\n{radius}hdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\n{phases}new matrix  R\nphase params  T\nphases  Y\n^ zero  R T Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     quality.motion_blur.label(),
@@ -223,9 +220,10 @@ pub fn handle_keyboard_input(
   mut windows: Query<&mut Window, With<PrimaryWindow>>,
   mut hud: Query<&mut Visibility, With<Hud>>,
   mut reroll_matrix: MessageWriter<RerollMatrix>,
-  mut reroll_state: MessageWriter<RerollState>,
+  mut zero_matrix: MessageWriter<ZeroMatrix>,
   mut reroll_colors: MessageWriter<RerollColors>,
-  mut reroll_phases: MessageWriter<RerollPhases>,
+  mut reroll_phase_params: MessageWriter<RerollPhaseParams>,
+  mut reroll_phase_values: MessageWriter<RerollPhaseValues>,
   spec: Option<ResMut<ParticleSpec>>,
 ) {
   if keyboard.just_pressed(KeyCode::Space) {
@@ -283,25 +281,24 @@ pub fn handle_keyboard_input(
       };
     }
   }
-  // R: nowa macierz, kolory i fazy (parametry i wartości), więc zachowanie zaczyna się od nowa.
+  // R: nowa macierz i kolory (bez faz); T: parametry faz (J, K, rozrzut); Y: wartości faz.
+  // Ctrl+litera zeruje to, co litera losuje (macierz, parametry faz, wartości faz).
+  let ctrl = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
   if keyboard.just_pressed(KeyCode::KeyR) {
-    reroll_matrix.write(RerollMatrix);
-    reroll_phases.write(RerollPhases);
-    reroll_colors.write(RerollColors {
-      over: Duration::from_secs(4),
-    });
+    if ctrl {
+      zero_matrix.write(ZeroMatrix);
+    } else {
+      reroll_matrix.write(RerollMatrix);
+      reroll_colors.write(RerollColors {
+        over: Duration::from_secs(4),
+      });
+    }
   }
   if keyboard.just_pressed(KeyCode::KeyT) {
-    reroll_state.write(RerollState);
-  }
-  // P: tylko fazy, przy tej samej macierzy.
-  if keyboard.just_pressed(KeyCode::KeyP) {
-    reroll_phases.write(RerollPhases);
+    reroll_phase_params.write(RerollPhaseParams { zero: ctrl });
   }
   if keyboard.just_pressed(KeyCode::KeyY) {
-    reroll_colors.write(RerollColors {
-      over: Duration::from_secs(1),
-    });
+    reroll_phase_values.write(RerollPhaseValues { zero: ctrl });
   }
   if keyboard.just_pressed(KeyCode::KeyF) {
     let Ok(mut primary_window) = windows.single_mut() else {

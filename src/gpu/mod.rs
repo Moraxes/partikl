@@ -25,7 +25,9 @@ mod step_budget;
 pub use compute::RuleParams;
 pub use compute::stats::{GpuStats, SimStats};
 pub use compute::timing::{GpuTimings, PassTimes, entries as timing_entries};
-pub use reset::{RerollColors, RerollMatrix, RerollPhases, RerollState};
+pub use reset::{
+  RerollColors, RerollMatrix, RerollPhaseParams, RerollPhaseValues, RerollState, ZeroMatrix,
+};
 use step_budget::StepBudgetPlugin;
 pub use step_budget::{SIM_SPEED, StepBudget, count_step};
 pub mod headless;
@@ -441,7 +443,7 @@ fn apply_render_quality(
   }
 }
 
-/// Źródło koloru cząstek z reguł: pole odcienia (`//@hue`) albo paleta gatunków. Odświeżane przy
+/// Przesunięcie odcienia koloru gatunku polem z reguł (`//@hue`) albo sam kolor gatunku. Odświeżane przy
 /// przeładowaniu reguł (pola modelu, a więc i offsety, się wtedy nie zmieniają).
 fn apply_hue(schema: Res<RuleSchema>, mut materials: ResMut<Assets<ParticleMaterial>>) {
   let hue_word = schema.hue_word().unwrap_or(NO_HUE);
@@ -661,6 +663,12 @@ fn model_words(n: usize, schema: &RuleSchema, rng: &mut impl Rng) -> Vec<u32> {
     }
   }
   words
+}
+
+/// Bufor modelu z samymi zerami (fazy wyzerowane), tego samego rozmiaru co [`model_buffer`].
+fn zero_model_buffer(n: usize, schema: &RuleSchema) -> ShaderBuffer {
+  let words = (n * (schema.model_stride() / 4) as usize).max(1);
+  ShaderBuffer::new(vec![0u32; words], RenderAssetUsages::RENDER_WORLD)
 }
 
 /// Bufor kolorów typów (liniowe RGBA).

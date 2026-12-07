@@ -4,7 +4,8 @@ use bevy::state::app::StatesPlugin;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
 use crate::gpu::{
-  RenderQuality, RerollColors, RerollMatrix, RerollPhases, RerollState, SamplingCap, Substeps,
+  RenderQuality, RerollColors, RerollMatrix, RerollPhaseParams, RerollPhaseValues, SamplingCap,
+  Substeps, ZeroMatrix,
 };
 use crate::options::{RuleSchema, SimOptions, SimState};
 
@@ -25,9 +26,10 @@ pub fn input_app() -> App {
     .add_message::<MouseWheel>()
     .add_message::<MouseMotion>()
     .add_message::<RerollMatrix>()
-    .add_message::<RerollState>()
+    .add_message::<ZeroMatrix>()
     .add_message::<RerollColors>()
-    .add_message::<RerollPhases>();
+    .add_message::<RerollPhaseParams>()
+    .add_message::<RerollPhaseValues>();
   app
     .world_mut()
     .spawn((Window::default(), PrimaryWindow, CursorOptions::default()));

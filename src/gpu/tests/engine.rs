@@ -858,15 +858,16 @@ impl Drop for TempRules {
 }
 
 #[test]
-fn default_rules_have_empty_model() {
+fn default_rules_model_is_the_phase() {
   let mut rng = StdRng::seed_from_u64(94);
   let spec = spec(&mut rng, 3);
   let particles = random_particles(&mut rng, 100, 3);
   let Some(mut harness) = Harness::new(SimOptions::default(), spec, particles, WORLD) else {
     return;
   };
-  assert_invariants(&harness.run(2), WORLD, "domyślne reguły bez modelu");
-  assert_eq!(harness.world().resource::<GpuSim>().model_stride, 0);
+  assert_invariants(&harness.run(2), WORLD, "domyślne reguły z fazą");
+  // Model to jedna faza f32.
+  assert_eq!(harness.world().resource::<GpuSim>().model_stride, 4);
 }
 
 /// Model cząstki (pola reguł) przenosi się razem z nią przez scatter (i sortowanie komórek w
