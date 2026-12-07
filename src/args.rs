@@ -48,6 +48,10 @@ pub struct ProgramArgs {
   /// The file follows the contract described at the top of
   /// `src/gpu/shaders/rules/default_rules.wesl`, which is a good starting point. It is watched:
   /// saving it recompiles the rules while the simulation runs.
+  ///
+  /// `src/gpu/shaders/rules/swarmalators.wesl` adds an oscillator phase to every particle
+  /// (coloured by phase); tune it with `params.phase_attraction`, `params.phase_coupling`,
+  /// `params.natural_frequency` and `params.frequency_spread` (presets in its header).
   #[arg(long, value_name = "PATH")]
   pub rules: Option<PathBuf>,
 
