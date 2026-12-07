@@ -1,0 +1,77 @@
+// Zachowanie: faza oscylatora (swarmalatory, O'Keeffe, Hong, Strogatz 2017). Faza w obrotach, [0, 1),
+// jest polem modelu cząstki (zestaw reguł deklaruje `//@field phase: f32 shared init=random`):
+//  - człon pary `P·J·cos 2πΔθ` dodawany do współczynnika macierzy (J = `phase_attraction`,
+//    P = `phase_pull`, domyślnie 300, typowe |c|): przy J > 0 podobne fazy przyciągają się mocniej,
+//    a przeciwne słabiej (przy P·J > c odpychają), przy J < 0 odwrotnie;
+//  - dθ/dt = ω_s + K/2π · ⟨sin 2πΔθ⟩ (K = `phase_coupling`, 1/s; średnia ważona liniowo malejąco
+//    z odległością w `vision_radius`), ω_s = `natural_frequency` + `frequency_spread`·(s/(T−1) − ½)
+//    dla gatunku s spośród T.
+// Sąsiedzi widzą fazę spakowaną z gatunkiem w jednym słowie (`pack_species_phase`).
+
+import super::super::super::engine::uniforms::uniforms;
+import super::super::bindings::rule_params;
+import super::super::nodes as nd;
+
+const TAU: f32 = 6.2831853;
+
+struct Acc {
+  // [1] Σ w·sin 2πΔθ, w malejące liniowo z odległością (1 tuż obok, 0 na `vision_radius`).
+  sin_sum: f32,
+  // [1] Σ w; mianownik średniej.
+  weight_sum: f32,
+}
+
+fn init() -> Acc {
+  return Acc(0.0, 0.0);
+}
+
+// Gatunek w młodszych 16 bitach (`num_types` ≤ 65536), faza jako unorm16 w starszych (rozdzielczość
+// 1/65536 obrotu).
+fn pack_species_phase(species: u32, phase: f32) -> f32 {
+  let p = min(u32(fract(phase) * 65536.0), 65535u);
+  return bitcast<f32>((species & 0xffffu) | (p << 16u));
+}
+
+fn unpack_species(word: f32) -> u32 {
+  return bitcast<u32>(word) & 0xffffu;
+}
+
+fn unpack_phase(word: f32) -> f32 {
+  return f32(bitcast<u32>(word) >> 16u) / 65536.0;
+}
+
+// Różnica faz pary w radianach (sąsiad minus własna).
+fn delta(self_phase: f32, other_phase: f32) -> f32 {
+  return TAU * (other_phase - self_phase);
+}
+
+// Dodatek do współczynnika pary.
+fn coeff_term(dphase: f32) -> f32 {
+  return rule_params.phase_pull * rule_params.phase_attraction * cos(dphase);
+}
+
+fn pair(acc: Acc, g: nd::PairGeom, dphase: f32, weight: f32) -> Acc {
+  let reach = rule_params.vision_radius;
+  if !nd::inside(g.dist, reach) {
+    return acc;
+  }
+  let w = weight * (1.0 - g.dist / reach);
+  return Acc(acc.sin_sum + w * sin(dphase), acc.weight_sum + w);
+}
+
+// Prędkość fazy (obr/s): częstość własna gatunku i sprzężenie z sąsiadami.
+fn rate(acc: Acc, species: u32) -> f32 {
+  let u = rule_params;
+  let types = f32(max(uniforms.num_types, 2u) - 1u);
+  let omega = u.natural_frequency + u.frequency_spread * (f32(species) / types - 0.5);
+  var coupling = 0.0;
+  if acc.weight_sum > 0.0 {
+    coupling = u.phase_coupling / TAU * acc.sin_sum / acc.weight_sum;
+  }
+  return omega + coupling;
+}
+
+// Faza po kroku `dt`.
+fn advance(phase: f32, acc: Acc, species: u32) -> f32 {
+  return fract(phase + rule_params.dt * rate(acc, species));
+}

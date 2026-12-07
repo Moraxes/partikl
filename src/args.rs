@@ -47,7 +47,10 @@ pub struct ProgramArgs {
   ///
   /// The file follows the contract described at the top of
   /// `src/gpu/shaders/rules/default_rules.wesl`, which is a good starting point. It is watched:
-  /// saving it recompiles the rules while the simulation runs.
+  /// saving it recompiles the rules while the simulation runs. Rules files are assembled from
+  /// behaviour modules in `src/gpu/shaders/rules/behaviours/` (attraction, separation, flock,
+  /// overlap, phase, motion); `src/gpu/shaders/rules/boids.wesl` is the built-in set without the
+  /// phase (no per-particle fields, a bit faster).
   ///
   /// The built-in rules already carry an oscillator phase on every particle (shifting its
   /// colour); tune it with `params.phase_attraction`, `params.phase_coupling`,

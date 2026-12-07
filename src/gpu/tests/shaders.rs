@@ -17,11 +17,15 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/gpu/shaders");
 const TYPE_SETS: &[&[&str]] = &[&[], &["TYPES_AT_MOST_4"], &["TYPES_AT_MOST_8"]];
 
 /// Moduły reguł testowane z plikami silnika i czy włączają `HAS_MODEL`.
-const MODELS: &[(&str, bool)] = &[("default_rules", true), ("diagnostic_rules", true)];
+const MODELS: &[(&str, bool)] = &[
+  ("default_rules", true),
+  ("boids", false),
+  ("diagnostic_rules", true),
+];
 
 fn shader_files() -> Vec<PathBuf> {
   let mut files = Vec::new();
-  for dir in ["engine", "rules"] {
+  for dir in ["engine", "rules", "rules/behaviours"] {
     for entry in std::fs::read_dir(Path::new(ROOT).join(dir)).unwrap() {
       let path = entry.unwrap().path();
       let name = path.file_name().unwrap().to_str().unwrap();
