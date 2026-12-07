@@ -19,7 +19,7 @@ use crate::args::ProgramArgs;
 use crate::gpu::RuleParams;
 use crate::loading::{LoadError, dump_timestamped_spec, generate_particle_spec};
 use crate::options::{FieldInit, RuleSchema, SimState};
-use crate::spec::{Interaction, ParticleSpec};
+use crate::spec::{Interaction, ParticleSpec, random_frequency_offsets};
 
 /// Prośba o nową macierz sił.
 #[derive(Message, Clone, Copy, Debug)]
@@ -215,8 +215,10 @@ fn reroll_phase_params(
     return;
   };
   let params = if request.zero {
+    spec.frequency_offsets = Vec::new();
     zero_phase_params(spec.params)
   } else {
+    spec.frequency_offsets = random_frequency_offsets(spec.interactions.len(), &mut rand::rng());
     random_phase_params(spec.params, &mut rand::rng())
   };
   info!(
@@ -277,6 +279,7 @@ fn start_matrix_transition(
   let mut rng = rand::rng();
   let target = ParticleSpec {
     params: spec.params,
+    frequency_offsets: spec.frequency_offsets.clone(),
     ..generate_particle_spec(&mut rng, spec.interactions.len())
   };
   match dump_rolled(Path::new(""), args.as_deref(), &target) {

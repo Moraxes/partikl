@@ -34,3 +34,6 @@ struct RuleParams {
 @group(0) @binding(7) var<storage, read_write> force_matrix: array<f32>;
 // Parametry reguł (promienie, jądro, tarcie…); wspólne dla wszystkich kroków klatki.
 @group(0) @binding(8) var<uniform> rule_params: RuleParams;
+// Jednostkowe odchylenia częstości własnej gatunków `species_offsets[s]` ([−½, ½]); ω_s =
+// `natural_frequency` + `frequency_spread`·odchylenie.
+@group(0) @binding(13) var<storage, read_write> species_offsets: array<f32>;

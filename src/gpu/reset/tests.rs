@@ -167,6 +167,45 @@ fn zero_phase_params_zero_only_phase_params_at_once() {
   assert_eq!(matrix(&app), from);
 }
 
+/// T losuje odchylenia częstości gatunków (ostatnie = średnia pozostałych), Ctrl+T je czyści do
+/// układu liniowego; macierz bez zmian.
+#[test]
+fn reroll_phase_params_randomizes_species_frequencies_and_zero_clears_them() {
+  let mut app = app();
+  let from = matrix(&app);
+  assert!(
+    app
+      .world()
+      .resource::<ParticleSpec>()
+      .frequency_offsets
+      .is_empty()
+  );
+  app
+    .world_mut()
+    .write_message(RerollPhaseParams { zero: false });
+  app.update();
+  let offsets = app
+    .world()
+    .resource::<ParticleSpec>()
+    .frequency_offsets
+    .clone();
+  assert_eq!(offsets.len(), 3);
+  let mean = (offsets[0] + offsets[1]) / 2.0;
+  assert!((offsets[2] - mean).abs() < 1e-6, "{offsets:?}");
+  assert_eq!(matrix(&app), from);
+  app
+    .world_mut()
+    .write_message(RerollPhaseParams { zero: true });
+  app.update();
+  assert!(
+    app
+      .world()
+      .resource::<ParticleSpec>()
+      .frequency_offsets
+      .is_empty()
+  );
+}
+
 /// Ctrl+R: macierz przechodzi płynnie do zer, parametry bez zmian.
 #[test]
 fn zero_matrix_moves_gradually_to_zeros() {

@@ -42,10 +42,12 @@ pub enum Binding {
   CellRanks = 11,
   /// `stats`: wynik statystyk kroku (przebieg `reduce_stats`); dotyka go tylko on i kopia do odczytu.
   Stats = 12,
+  /// `species_offsets`: jednostkowe odchylenia częstości własnej gatunków `[typ]`.
+  SpeciesOffsets = 13,
 }
 
 impl Binding {
-  pub const ALL: [Binding; 13] = [
+  pub const ALL: [Binding; 14] = [
     Binding::Uniforms,
     Binding::State,
     Binding::SortedHot,
@@ -59,6 +61,7 @@ impl Binding {
     Binding::SortedModel,
     Binding::CellRanks,
     Binding::Stats,
+    Binding::SpeciesOffsets,
   ];
 
   /// Nazwa zmiennej w `bindings.wesl` (do testu zgodności z plikiem).
@@ -78,6 +81,7 @@ impl Binding {
       Binding::SortedModel => "sorted_model",
       Binding::CellRanks => "cell_ranks",
       Binding::Stats => "stats",
+      Binding::SpeciesOffsets => "species_offsets",
     }
   }
 
@@ -133,6 +137,7 @@ pub fn create_group(
         Binding::SortedModel => buffers.sorted_model.as_entire_binding(),
         Binding::CellRanks => buffers.cell_ranks.as_entire_binding(),
         Binding::Stats => buffers.stats.as_entire_binding(),
+        Binding::SpeciesOffsets => buffers.species_offsets.as_entire_binding(),
       },
     })
     .collect();

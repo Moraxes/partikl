@@ -21,6 +21,7 @@ pub struct Buffers {
   pub next_counts: Buffer,
   pub cell_ranks: Buffer,
   pub force_matrix: Buffer,
+  pub species_offsets: Buffer,
   pub rule_params: Buffer,
   /// Wynik statystyk kroku (`stats.rs`); kopia do odczytu `stats_read` tylko gdy statystyki włączone.
   pub stats: Buffer,
@@ -81,6 +82,11 @@ pub fn create(
       contents: bytemuck::cast_slice(&spec.flat_matrix()),
       usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
     }),
+    species_offsets: device.create_buffer_with_data(&BufferInitDescriptor {
+      label: Some("species_offsets"),
+      contents: bytemuck::cast_slice(&spec.flat_frequency_offsets(sim.num_types as usize)),
+      usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+    }),
     rule_params: {
       let mut contents = UniformBuffer::from(gpu_params(&spec, *substeps));
       contents.add_usages(BufferUsages::COPY_DST);
@@ -111,6 +117,8 @@ pub fn upload_spec(
     return;
   }
   queue.write_buffer(&buffers.force_matrix, 0, bytemuck::cast_slice(&matrix));
+  let offsets = spec.flat_frequency_offsets(sim.num_types as usize);
+  queue.write_buffer(&buffers.species_offsets, 0, bytemuck::cast_slice(&offsets));
   let mut bytes = encase::UniformBuffer::new(Vec::new());
   bytes
     .write(&gpu_params(&spec, *substeps))

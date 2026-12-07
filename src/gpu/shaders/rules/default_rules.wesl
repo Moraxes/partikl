@@ -26,8 +26,9 @@
 //   params.phase_attraction=1 params.phase_coupling=-0.75 params.frequency_spread=0.5
 //                                                            (aktywny: wirujące, pulsujące kliny)
 // Siłę członu fazowego względem macierzy zmienia `params.phase_pull=…` (0: faza nie rusza cząstek).
-// Na żywo: T losuje J, K i rozrzut częstości, Y losuje fazy, R nową macierz; Ctrl+litera zeruje to,
-// co dana litera losuje.
+// Na żywo: T losuje J, K, rozrzut częstości i układ częstości gatunków (ω_s dowolnie, ostatni gatunek
+// = średnia pozostałych, więc wspólna rotacja zostaje), Y losuje fazy, R nową macierz; Ctrl+litera
+// zeruje to, co dana litera losuje (Ctrl+T przywraca liniowy układ częstości).
 
 //@option overlap key=O: unweighted, weighted=OVERLAP_WEIGHTED
 //@option overlap_damp key=D: off, force=OVERLAP_DAMP

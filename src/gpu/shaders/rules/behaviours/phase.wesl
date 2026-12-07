@@ -4,12 +4,12 @@
 //    P = `phase_pull`, domyślnie 300, typowe |c|): przy J > 0 podobne fazy przyciągają się mocniej,
 //    a przeciwne słabiej (przy P·J > c odpychają), przy J < 0 odwrotnie;
 //  - dθ/dt = ω_s + K/2π · ⟨sin 2πΔθ⟩ (K = `phase_coupling`, 1/s; średnia ważona liniowo malejąco
-//    z odległością w `vision_radius`), ω_s = `natural_frequency` + `frequency_spread`·(s/(T−1) − ½)
-//    dla gatunku s spośród T.
+//    z odległością w `vision_radius`), ω_s = `natural_frequency` + `frequency_spread`·o_s, gdzie
+//    o_s ∈ [−½, ½] to jednostkowe odchylenie gatunku s (`species_offsets`; domyślnie liniowe
+//    s/(T−1) − ½, po losowaniu klawiszem T dowolne, z ostatnim gatunkiem równym średniej pozostałych).
 // Sąsiedzi widzą fazę spakowaną z gatunkiem w jednym słowie (`pack_species_phase`).
 
-import super::super::super::engine::uniforms::uniforms;
-import super::super::bindings::rule_params;
+import super::super::bindings::{rule_params, species_offsets};
 import super::super::nodes as nd;
 
 const TAU: f32 = 6.2831853;
@@ -62,8 +62,7 @@ fn pair(acc: Acc, g: nd::PairGeom, dphase: f32, weight: f32) -> Acc {
 // Prędkość fazy (obr/s): częstość własna gatunku i sprzężenie z sąsiadami.
 fn rate(acc: Acc, species: u32) -> f32 {
   let u = rule_params;
-  let types = f32(max(uniforms.num_types, 2u) - 1u);
-  let omega = u.natural_frequency + u.frequency_spread * (f32(species) / types - 0.5);
+  let omega = u.natural_frequency + u.frequency_spread * species_offsets[species];
   var coupling = 0.0;
   if acc.weight_sum > 0.0 {
     coupling = u.phase_coupling / TAU * acc.sin_sum / acc.weight_sum;

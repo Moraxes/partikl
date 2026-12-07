@@ -92,6 +92,31 @@ fn phase_advances_with_natural_frequency() {
   }
 }
 
+/// Każdy gatunek biegnie ze swoją częstością ω_s = `natural_frequency` + `frequency_spread`·o_s,
+/// gdzie o_s to odchylenia z `ParticleSpec::frequency_offsets` (tu nieliniowe i nieuporządkowane).
+#[test]
+fn phase_advances_with_per_species_frequency() {
+  let offsets = [0.5f32, -0.25, 0.0];
+  let mut spec = phase_spec(0.0, 0.1);
+  spec.params.frequency_spread = 0.4;
+  spec.frequency_offsets = offsets.to_vec();
+  let Some(mut harness) = harness(spec) else {
+    return;
+  };
+  let (_, before) = harness.run_with_model::<f32>(0);
+  let steps = (1.0 / DELTA_TIME).round() as u64;
+  let (state, after) = harness.run_with_model::<f32>(steps);
+  for (i, p) in state.iter().enumerate() {
+    let expected = (0.1 + 0.4 * offsets[p.species as usize]).rem_euclid(1.0);
+    let shift = (after[i] - before[i]).rem_euclid(1.0);
+    assert!(
+      ((shift - expected + 0.5).rem_euclid(1.0) - 0.5).abs() < 1e-3,
+      "cząstka {i} (gatunek {}): przesunięcie {shift}, oczekiwane {expected}",
+      p.species
+    );
+  }
+}
+
 /// Dodatnie sprzężenie synchronizuje sąsiadów (lokalny porządek rośnie wyraźnie), ujemne nie.
 #[test]
 fn coupling_sign_decides_local_synchrony() {
