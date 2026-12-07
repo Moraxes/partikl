@@ -167,6 +167,7 @@ fn current_full_spec_loads_all_rule_params() {
         natural_frequency: 0.25,
         frequency_spread: 0.1,
         repulsion_length: 12.5,
+        phase_pull: 250.0,
       ),
     )",
   );
@@ -191,6 +192,7 @@ fn current_full_spec_loads_all_rule_params() {
   assert_eq!(spec.params.natural_frequency, 0.25);
   assert_eq!(spec.params.frequency_spread, 0.1);
   assert_eq!(spec.params.repulsion_length, 12.5);
+  assert_eq!(spec.params.phase_pull, 250.0);
 }
 
 #[test]
@@ -227,6 +229,7 @@ fn param_limits_are_enforced_on_load() {
     ("repulsion-too-far", "repulsion_radius: 250.0"),
     ("kernel-too-far", "kernel_middle: 190.0, kernel_width: 20.0"),
     ("repulsion-length-nan", "repulsion_length: NaN"),
+    ("phase-pull-nan", "phase_pull: NaN"),
   ] {
     let path = temp_file(
       name,

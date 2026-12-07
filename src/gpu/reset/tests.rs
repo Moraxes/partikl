@@ -104,13 +104,21 @@ fn random_phase_params_stay_in_range_and_keep_the_rest() {
     ..RuleParams::default()
   };
   let mut rng = rand::rngs::StdRng::seed_from_u64(4);
+  let (mut j_min, mut j_max) = (f32::MAX, f32::MIN);
   for _ in 0..1000 {
     let p = random_phase_params(base, &mut rng);
     assert!(PHASE_ATTRACTION_RANGE.contains(&p.phase_attraction));
     assert!(PHASE_COUPLING_RANGE.contains(&p.phase_coupling));
     assert!(FREQUENCY_SPREAD_RANGE.contains(&p.frequency_spread));
     assert_eq!((p.friction, p.natural_frequency), (0.25, 0.3));
+    j_min = j_min.min(p.phase_attraction);
+    j_max = j_max.max(p.phase_attraction);
   }
+  // J z całego zakresu −1..3: człon fazowy (`phase_pull`·J) bywa silniejszy od macierzy.
+  assert!(
+    j_min < -0.8 && j_max > 2.5,
+    "J nie pokrywa zakresu: {j_min}..{j_max}"
+  );
 }
 
 /// Losowanie faz (P) zmienia od razu tylko parametry faz: macierz bez przejścia i bez zmian.
