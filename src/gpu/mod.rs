@@ -18,7 +18,6 @@ use rand::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-mod accumulation;
 mod compute;
 mod reset;
 mod step_budget;
@@ -43,7 +42,6 @@ use crate::options::{FieldInit, RuleSchema, SimOptions, SimState};
 use crate::screen::ScreenSize;
 use crate::spec::ParticleSpec;
 use crate::ui::MainCamera;
-use accumulation::FrameAccumulation;
 use material::ParticleMaterial;
 
 /// Największa liczba taktów fizyki na klatkę obrazu (podkroków GPU jest K razy więcej); nadwyżkę (zacięcie) pomijamy. Poniżej
@@ -357,7 +355,6 @@ impl Plugin for GpuPlugin {
         ExtractResourcePlugin::<Substeps>::default(),
         rules::RulesPlugin,
         compute::GpuComputePlugin,
-        accumulation::AccumulationPlugin,
       ))
       // Bez okna (testy headless) stan dostarcza wywołujący przez `spawn_sim`.
       .add_systems(
@@ -437,8 +434,8 @@ fn update_interpolation(
   }
 }
 
-/// Stosuje `RenderQuality` w trakcie działania (klawisze B, A, `` ` ``, 1–2, `-` i `=`): format kamery (HDR),
-/// akumulację klatek na kamerze i wygładzanie krawędzi oraz motion blur w materiale cząstek (tryb
+/// Stosuje `RenderQuality` w trakcie działania (klawisze B, A, `` ` ``, `-` i `=`): format kamery (HDR),
+/// wygładzanie krawędzi oraz motion blur w materiale cząstek (tryb
 /// mieszania i flagi w shaderze).
 fn apply_render_quality(
   quality: Res<RenderQuality>,
@@ -458,12 +455,6 @@ fn apply_render_quality(
       camera.insert((Tonemapping::default(), DebandDither::default()));
     } else {
       camera.insert((Tonemapping::None, DebandDither::Disabled));
-    }
-    // Usunięcie znacznika zwalnia historię; ponowne wejście w tryb zaczyna od czarnego obrazu.
-    if quality.motion_blur == MotionBlur::Accumulation {
-      camera.insert(FrameAccumulation::with_scale(quality.blur_scale));
-    } else {
-      camera.remove::<FrameAccumulation>();
     }
   }
   for (_, material) in materials.iter_mut() {
@@ -547,9 +538,9 @@ pub struct RenderQuality {
   pub tonemapping: bool,
   /// Krawędź elipsy wygładzona w fragment shaderze (alpha blending); z MSAA wyłączonym.
   pub analytic_aa: bool,
-  /// Rozmycie ruchu; klawisze `` ` ``, 1, 2.
+  /// Rozmycie ruchu; klawisz `` ` `` (przełącznik).
   pub motion_blur: MotionBlur,
-  /// Skala rozmycia (klawisze `-` i `=`): mnoży wydłużenie w trybie 1 i długość smugi w trybie 2.
+  /// Skala rozmycia (klawisze `-` i `=`): mnoży wydłużenie w trybie elongation.
   pub blur_scale: f32,
   /// Udział odcienia z pola `//@hue` (faza) w kolorze gatunku (klawisze `;` i `'`), w [0, 1].
   pub hue_mix: f32,
@@ -579,33 +570,20 @@ impl RenderQuality {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum MotionBlur {
-  /// Bez rozmycia (klawisz `` ` ``).
+  /// Bez rozmycia.
   #[default]
   Off = 0,
   /// Splot dysku z jednoosiowym kernelem pudełkowym wzdłuż prędkości (długość: przemieszczenie na
-  /// takt × skala rozmycia); krycie liczone analitycznie w shaderze (klawisz 1).
+  /// takt × skala rozmycia); krycie liczone analitycznie w shaderze.
   Elongation = 1,
-  /// Akumulacja klatek: poprzednia klatka z mnożnikiem `accumulation::FADE` pod nową (klawisz 2).
-  Accumulation = 2,
 }
 
 impl MotionBlur {
-  /// Tryb przypisany klawiszowi (`Backquote`, `Digit1..2`).
-  pub fn from_key(key: KeyCode) -> Option<MotionBlur> {
-    match key {
-      KeyCode::Backquote => Some(MotionBlur::Off),
-      KeyCode::Digit1 => Some(MotionBlur::Elongation),
-      KeyCode::Digit2 => Some(MotionBlur::Accumulation),
-      _ => None,
-    }
-  }
-
-  /// Klawisz (do HUD).
-  pub fn key(self) -> &'static str {
+  /// Przełączenie klawiszem `` ` ``: elongation ↔ off.
+  pub fn toggled(self) -> MotionBlur {
     match self {
-      MotionBlur::Off => "`",
-      MotionBlur::Elongation => "1",
-      MotionBlur::Accumulation => "2",
+      MotionBlur::Off => MotionBlur::Elongation,
+      MotionBlur::Elongation => MotionBlur::Off,
     }
   }
 
@@ -613,7 +591,6 @@ impl MotionBlur {
     match self {
       MotionBlur::Off => "off",
       MotionBlur::Elongation => "elongation",
-      MotionBlur::Accumulation => "accumulation",
     }
   }
 }
@@ -669,9 +646,6 @@ pub fn spawn_camera(
   }
   if !quality.tonemapping {
     camera.insert((Tonemapping::None, DebandDither::Disabled));
-  }
-  if quality.motion_blur == MotionBlur::Accumulation {
-    camera.insert(FrameAccumulation::with_scale(quality.blur_scale));
   }
   if let Some(image) = target {
     camera.insert(RenderTarget::Image(image.into()));

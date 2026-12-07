@@ -9,8 +9,8 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowMode};
 
 use crate::args::ProgramArgs;
 use crate::gpu::{
-  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollPhaseParams, RerollPhaseValues,
-  RuleParams, SIM_SPEED, SamplingCap, Substeps, ZeroMatrix,
+  RenderQuality, RerollColors, RerollMatrix, RerollPhaseParams, RerollPhaseValues, RuleParams,
+  SIM_SPEED, SamplingCap, Substeps, ZeroMatrix,
 };
 use crate::options::{RuleSchema, SimOptions, SimState};
 use crate::spec::ParticleSpec;
@@ -136,11 +136,10 @@ pub fn hud_text(
     )
   });
   format!(
-    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\n{radius}hdr {}  B\nantialiasing {}  A\nmotion blur {}  {}\nblur scale {:.2}  - =\nphase colour {:.2}  ; '\n{phases}new matrix  R\nphase params  T\nphases  Y\n^ zero  R T Y\nhide  H",
+    "{fps} fps\n{speed}{rule_options}{substeps}candidates {candidates}  C\n{radius}hdr {}  B\nantialiasing {}  A\nmotion blur {}  `\nblur scale {:.2}  - =\nphase colour {:.2}  ; '\n{phases}new matrix  R\nphase params  T\nphases  Y\n^ zero  R T Y\nhide  H",
     on_off(quality.hdr),
     on_off(quality.analytic_aa),
     quality.motion_blur.label(),
-    quality.motion_blur.key(),
     quality.blur_scale,
     quality.hue_mix,
   )
@@ -246,10 +245,8 @@ pub fn handle_keyboard_input(
   if keyboard.just_pressed(KeyCode::KeyA) {
     quality.analytic_aa = !quality.analytic_aa;
   }
-  for key in keyboard.get_just_pressed() {
-    if let Some(mode) = MotionBlur::from_key(*key) {
-      quality.motion_blur = mode;
-    }
+  if keyboard.just_pressed(KeyCode::Backquote) {
+    quality.motion_blur = quality.motion_blur.toggled();
   }
   for (key, steps) in [(KeyCode::Minus, -1), (KeyCode::Equal, 1)] {
     if keyboard.just_pressed(key) {
