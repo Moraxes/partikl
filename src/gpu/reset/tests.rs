@@ -76,6 +76,43 @@ fn set_state(app: &mut App, state: SimState) {
     .set(state);
 }
 
+/// Po R: parametry faz (swarmalatory) wylosowane, reszta parametrów bez zmian.
+fn assert_only_phase_params_changed(app: &App, before: RuleParams) {
+  let after = app.world().resource::<ParticleSpec>().params;
+  assert_eq!(
+    RuleParams {
+      phase_attraction: before.phase_attraction,
+      phase_coupling: before.phase_coupling,
+      frequency_spread: before.frequency_spread,
+      ..after
+    },
+    before,
+    "R zmienia tylko parametry faz"
+  );
+  assert_ne!(
+    (after.phase_attraction, after.phase_coupling),
+    (before.phase_attraction, before.phase_coupling),
+    "R losuje parametry faz"
+  );
+}
+
+#[test]
+fn random_phase_params_stay_in_range_and_keep_the_rest() {
+  let base = RuleParams {
+    friction: 0.25,
+    natural_frequency: 0.3,
+    ..RuleParams::default()
+  };
+  let mut rng = rand::rngs::StdRng::seed_from_u64(4);
+  for _ in 0..1000 {
+    let p = random_phase_params(base, &mut rng);
+    assert!(PHASE_ATTRACTION_RANGE.contains(&p.phase_attraction));
+    assert!(PHASE_COUPLING_RANGE.contains(&p.phase_coupling));
+    assert!(FREQUENCY_SPREAD_RANGE.contains(&p.frequency_spread));
+    assert_eq!((p.friction, p.natural_frequency), (0.25, 0.3));
+  }
+}
+
 #[test]
 fn matrix_moves_gradually_to_the_target() {
   let mut app = app();
@@ -94,7 +131,7 @@ fn matrix_moves_gradually_to_the_target() {
     assert!((a.min(*b)..=a.max(*b)).contains(m), "{a} {m} {b}");
   }
   assert!(app.world().resource::<Changed>().spec);
-  assert_eq!(app.world().resource::<ParticleSpec>().params, params);
+  assert_only_phase_params_changed(&app, params);
 }
 
 #[test]
@@ -109,7 +146,7 @@ fn transition_ends_after_a_second_and_leaves_the_spec_alone() {
   app.update();
   assert_eq!(target(&app), None);
   assert_eq!(matrix(&app), to);
-  assert_eq!(app.world().resource::<ParticleSpec>().params, params);
+  assert_only_phase_params_changed(&app, params);
   frames(&mut app, 2);
   assert!(!app.world().resource::<Changed>().spec);
 }

@@ -162,7 +162,16 @@ fn hud_text_shows_fps_and_options() {
     hdr: true,
     ..RenderQuality::default()
   };
-  let text = hud_text(Some(59.6), Some(100.0), &schema, &options, &quality, 256, 1);
+  let text = hud_text(
+    Some(59.6),
+    Some(100.0),
+    &schema,
+    &options,
+    &quality,
+    256,
+    1,
+    None,
+  );
   assert!(text.contains("60 fps"), "{text}");
   assert!(text.contains("candidates 256  C"), "{text}");
   assert!(text.contains("hdr on"), "{text}");
@@ -175,7 +184,8 @@ fn hud_text_shows_fps_and_options() {
       &SimOptions::default(),
       &RenderQuality::default(),
       DEFAULT_MAX_CANDIDATES,
-      1
+      1,
+      None
     )
     .contains("– fps")
   );
@@ -189,6 +199,7 @@ fn hud_text_shows_fps_and_options() {
     &quality,
     DEFAULT_MAX_CANDIDATES,
     1,
+    None,
   );
   assert!(slow.contains("sim speed 55%"), "{slow}");
 }
@@ -206,6 +217,7 @@ fn hud_shows_substeps_only_above_one() {
       &RenderQuality::default(),
       DEFAULT_MAX_CANDIDATES,
       k,
+      None,
     )
   };
   assert!(!hud(1).contains("substeps"), "{}", hud(1));
@@ -476,6 +488,42 @@ fn r_t_and_y_request_rerolls() {
   }
 }
 
+/// Przy regułach z fazą HUD pokazuje parametry faz losowane klawiszem R; przy wbudowanych nie.
+#[test]
+fn hud_shows_phase_params_only_with_phase_rules() {
+  let params = RuleParams {
+    phase_attraction: 1.0,
+    phase_coupling: -0.75,
+    frequency_spread: 0.5,
+    ..RuleParams::default()
+  };
+  let phase_rules = RuleSchema::parse("//@field phase: f32 shared init=random").unwrap();
+  let options = SimOptions::default();
+  let quality = RenderQuality::default();
+  let text = hud_text(
+    None,
+    None,
+    &phase_rules,
+    &options,
+    &quality,
+    256,
+    1,
+    Some(&params),
+  );
+  assert!(text.contains("J 1.00  K -0.75  spread 0.50  R"), "{text}");
+  let builtin = hud_text(
+    None,
+    None,
+    &builtin_schema(),
+    &options,
+    &quality,
+    256,
+    1,
+    Some(&params),
+  );
+  assert!(!builtin.contains("spread"), "{builtin}");
+}
+
 #[test]
 fn hud_lists_reroll_keys() {
   let text = hud_text(
@@ -486,6 +534,7 @@ fn hud_lists_reroll_keys() {
     &RenderQuality::default(),
     DEFAULT_MAX_CANDIDATES,
     1,
+    None,
   );
   assert!(text.contains("new matrix  R"), "{text}");
   assert!(text.contains("new particles  T"), "{text}");

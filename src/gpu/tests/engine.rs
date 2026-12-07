@@ -297,7 +297,16 @@ fn reroll_matrix_keeps_particles() {
   assert_eq!(harness.world().resource::<GpuSim>().state_epoch, epoch);
   let rolled = harness.world().resource::<ParticleSpec>();
   assert_ne!(rolled.flat_matrix(), spec.flat_matrix());
-  assert_eq!(rolled.params, spec.params);
+  // R losuje też parametry faz (swarmalatory); pozostałe parametry bez zmian.
+  assert_eq!(
+    RuleParams {
+      phase_attraction: spec.params.phase_attraction,
+      phase_coupling: spec.params.phase_coupling,
+      frequency_spread: spec.params.frequency_spread,
+      ..rolled.params
+    },
+    spec.params
+  );
 }
 
 #[test]
