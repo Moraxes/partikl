@@ -490,15 +490,14 @@ pub struct RenderQuality {
   pub blur_scale: f32,
 }
 
-/// Zakres skali rozmycia i krok (mnożnik na naciśnięcie klawisza).
-pub const BLUR_SCALE_MIN: f32 = 0.25;
-pub const BLUR_SCALE_MAX: f32 = 4.0;
+/// Domyślna skala rozmycia i krok (mnożnik na naciśnięcie klawisza); skala nie ma ograniczeń.
+pub const DEFAULT_BLUR_SCALE: f32 = 4.0;
 pub const BLUR_SCALE_STEP: f32 = 1.25;
 
 impl RenderQuality {
-  /// Skala po `steps` krokach (ujemne: mniejsza), w granicach `BLUR_SCALE_MIN..=BLUR_SCALE_MAX`.
+  /// Skala po `steps` krokach (ujemne: mniejsza); mnożenie, więc zawsze dodatnia.
   pub fn scaled_blur(&self, steps: i32) -> f32 {
-    (self.blur_scale * BLUR_SCALE_STEP.powi(steps)).clamp(BLUR_SCALE_MIN, BLUR_SCALE_MAX)
+    self.blur_scale * BLUR_SCALE_STEP.powi(steps)
   }
 }
 
@@ -552,8 +551,8 @@ impl Default for RenderQuality {
       hdr: false,
       tonemapping: true,
       analytic_aa: false,
-      motion_blur: MotionBlur::Off,
-      blur_scale: 1.0,
+      motion_blur: MotionBlur::Elongation,
+      blur_scale: DEFAULT_BLUR_SCALE,
     }
   }
 }
@@ -657,8 +656,8 @@ pub fn spawn_sim(
       analytic_aa: if look.analytic_aa { 1.0 } else { 0.0 },
       lag: 0.0,
       tick: DELTA_TIME as f32,
-      motion_blur: MotionBlur::Off as u32,
-      blur_scale: 1.0,
+      motion_blur: RenderQuality::default().motion_blur as u32,
+      blur_scale: DEFAULT_BLUR_SCALE,
     },
     analytic_aa: look.analytic_aa,
   });
