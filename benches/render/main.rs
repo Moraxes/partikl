@@ -239,7 +239,10 @@ fn gallery(args: &Args, dir: &std::path::Path) {
   };
   let initial = Scene::Uniform.particles(n, args.types, WORLD, &mut rng(args.seed));
   // Rozbieg: stan z prawdziwej dynamiki (struktury), potem ten sam stan dla każdego wariantu.
-  let Some(mut harness) = Harness::new(options.clone(), spec(), initial, WORLD) else {
+  let Some(mut harness) = args
+    .sim
+    .harness(options.clone(), spec(), initial, WORLD, None)
+  else {
     return;
   };
   harness.set_max_candidates(args.max_candidates);
@@ -252,14 +255,16 @@ fn gallery(args: &Args, dir: &std::path::Path) {
       app_colors: true,
       real_time: false,
     };
-    let mut harness = Harness::with_render(
-      options.clone(),
-      spec(),
-      state.clone(),
-      WORLD,
-      Some(offscreen),
-    )
-    .expect("GPU");
+    let mut harness = args
+      .sim
+      .harness(
+        options.clone(),
+        spec(),
+        state.clone(),
+        WORLD,
+        Some(offscreen),
+      )
+      .expect("GPU");
     harness.set_max_candidates(args.max_candidates);
     for _ in 0..6 {
       harness.update();
@@ -333,7 +338,9 @@ fn snapshots(args: &Args, dir: &std::path::Path) {
     app_colors: true,
     real_time: false,
   };
-  let Some(mut harness) = Harness::with_render(options, spec, initial, WORLD, Some(offscreen))
+  let Some(mut harness) = args
+    .sim
+    .harness(options, spec, initial, WORLD, Some(offscreen))
   else {
     return;
   };
@@ -472,7 +479,9 @@ fn main() {
               real_time: args.modes.iter().any(|m| m == "loop"),
             };
             let Some(mut harness) =
-              Harness::with_render(options.clone(), spec, state, WORLD, Some(offscreen))
+              args
+                .sim
+                .harness(options.clone(), spec, state, WORLD, Some(offscreen))
             else {
               break 'cases;
             };
