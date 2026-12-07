@@ -305,6 +305,37 @@ impl Plugin for GpuPlugin {
     library.push(load_embedded_asset!(app, "shaders/rules/matrix.wesl"));
     embedded_asset!(app, "shaders/rules/nodes.wesl");
     library.push(load_embedded_asset!(app, "shaders/rules/nodes.wesl"));
+    // Zachowania, z których pliki reguł składają fizykę (`rules/behaviours/`).
+    embedded_asset!(app, "shaders/rules/behaviours/attraction.wesl");
+    library.push(load_embedded_asset!(
+      app,
+      "shaders/rules/behaviours/attraction.wesl"
+    ));
+    embedded_asset!(app, "shaders/rules/behaviours/separation.wesl");
+    library.push(load_embedded_asset!(
+      app,
+      "shaders/rules/behaviours/separation.wesl"
+    ));
+    embedded_asset!(app, "shaders/rules/behaviours/flock.wesl");
+    library.push(load_embedded_asset!(
+      app,
+      "shaders/rules/behaviours/flock.wesl"
+    ));
+    embedded_asset!(app, "shaders/rules/behaviours/overlap.wesl");
+    library.push(load_embedded_asset!(
+      app,
+      "shaders/rules/behaviours/overlap.wesl"
+    ));
+    embedded_asset!(app, "shaders/rules/behaviours/phase.wesl");
+    library.push(load_embedded_asset!(
+      app,
+      "shaders/rules/behaviours/phase.wesl"
+    ));
+    embedded_asset!(app, "shaders/rules/behaviours/motion.wesl");
+    library.push(load_embedded_asset!(
+      app,
+      "shaders/rules/behaviours/motion.wesl"
+    ));
     app.insert_resource(compute::ShaderLibrary(library));
     app
       .insert_resource(Time::<Fixed>::from_seconds(DELTA_TIME))

@@ -34,12 +34,50 @@ fn rules_from_a_file_match_the_builtin_ones() {
   assert_eq!(from_file.run(3), expected);
 }
 
+/// `boids.wesl` to wbudowane reguły bez zachowania fazy i bez pól modelu (silnik bez
+/// `HAS_MODEL`): przy zerowych parametrach faz (domyślnych) ruch jest ten sam. Nie bit w bit:
+/// inny kod shadera kompiluje się z innym łączeniem działań (różnice na ostatnim bicie f32), więc
+/// po kilku krokach porównanie z tolerancją zaokrągleń.
+#[test]
+fn boids_match_the_builtin_rules_without_phase() {
+  let (spec, particles) = setup();
+  assert_eq!(spec.params.phase_attraction, 0.0);
+  let options = SimOptions::default();
+  let Some(mut builtin) = Harness::new(options.clone(), spec.clone(), particles.clone(), WORLD)
+  else {
+    return;
+  };
+  builtin.set_deterministic(true);
+  let expected = builtin.run(3);
+  drop(builtin);
+
+  let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/gpu/shaders/rules/boids.wesl");
+  let mut boids =
+    Harness::with_rules(RuleSource::File(path), options, spec, particles, WORLD).unwrap();
+  boids.set_deterministic(true);
+  let actual = boids.run(3);
+  assert_eq!(actual.len(), expected.len());
+  for (a, e) in actual.iter().zip(&expected) {
+    assert_eq!((a.id, a.species), (e.id, e.species));
+    let close = |x: [f32; 2], y: [f32; 2]| (Vec2::from(x) - Vec2::from(y)).length() < 1e-3;
+    assert!(close(a.pos, e.pos) && close(a.vel, e.vel), "{a:?} != {e:?}");
+  }
+  assert_eq!(
+    boids.world().resource::<GpuSim>().model_stride,
+    0,
+    "boidy bez pól modelu"
+  );
+}
+
 /// Zmiana pliku reguł w trakcie działania przeładowuje moduł: reguły bez ruchu (wbudowane z
 /// wyłączonym krokiem pozycji) nic nie poruszają, po zapisie pełnych reguł cząstki się ruszają.
 #[test]
 fn saving_the_rules_file_reloads_the_module() {
   let builtin = include_str!("../shaders/rules/default_rules.wesl");
-  let frozen = builtin.replace("p.pos += v * u.dt;", "");
+  let frozen = builtin.replace(
+    "return motion::step(self_p, overlap::damp(force, accum.overlap), overlap::correction(accum.overlap));",
+    "return self_p;",
+  );
   assert_ne!(frozen, builtin, "podmiana w źródle reguł nie zadziałała");
   let (spec, particles) = setup();
   let path = temp_rules("watched", &frozen);

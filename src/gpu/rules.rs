@@ -4,7 +4,8 @@
 //! obserwowany i przeładowywany po zapisie. W M3 źródłem będzie kod wygenerowany z modelu.
 //!
 //! Źródło ma kontrakt z nagłówka `default_rules.wesl` i importuje moduły względem
-//! `shaders/rules/` (np. `super::matrix`, `super::super::engine::bindings`).
+//! `shaders/rules/` (np. `super::matrix`, `super::behaviours::flock`, `super::super::engine::bindings`).
+//! Zachowania (`shaders/rules/behaviours/`) to klocki, z których plik reguł składa fizykę.
 //!
 //! Opcje reguł (klawisze, flagi shadera) deklaruje nagłówek źródła (`//@option`, patrz
 //! [`crate::options::RuleSchema`]); [`RuleFlags`] to flagi dla bieżących wyborów, które widzi świat
