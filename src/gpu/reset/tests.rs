@@ -76,7 +76,7 @@ fn set_state(app: &mut App, state: SimState) {
     .set(state);
 }
 
-/// Po R: parametry faz (swarmalatory) wylosowane, reszta parametrów bez zmian.
+/// Po losowaniu faz: parametry faz (swarmalatory) wylosowane, reszta parametrów bez zmian.
 fn assert_only_phase_params_changed(app: &App, before: RuleParams) {
   let after = app.world().resource::<ParticleSpec>().params;
   assert_eq!(
@@ -87,12 +87,12 @@ fn assert_only_phase_params_changed(app: &App, before: RuleParams) {
       ..after
     },
     before,
-    "R zmienia tylko parametry faz"
+    "losowanie faz zmienia tylko parametry faz"
   );
   assert_ne!(
     (after.phase_attraction, after.phase_coupling),
     (before.phase_attraction, before.phase_coupling),
-    "R losuje parametry faz"
+    "losowanie faz losuje parametry faz"
   );
 }
 
@@ -113,6 +113,20 @@ fn random_phase_params_stay_in_range_and_keep_the_rest() {
   }
 }
 
+/// Losowanie faz (P) zmienia od razu tylko parametry faz: macierz bez przejścia i bez zmian.
+#[test]
+fn reroll_phases_changes_only_phase_params_at_once() {
+  let mut app = app();
+  let from = matrix(&app);
+  let params = app.world().resource::<ParticleSpec>().params;
+  app.world_mut().write_message(RerollPhases);
+  app.update();
+  assert_only_phase_params_changed(&app, params);
+  assert!(app.world().resource::<Changed>().spec);
+  assert_eq!(target(&app), None, "bez przejścia macierzy");
+  assert_eq!(matrix(&app), from);
+}
+
 #[test]
 fn matrix_moves_gradually_to_the_target() {
   let mut app = app();
@@ -131,7 +145,7 @@ fn matrix_moves_gradually_to_the_target() {
     assert!((a.min(*b)..=a.max(*b)).contains(m), "{a} {m} {b}");
   }
   assert!(app.world().resource::<Changed>().spec);
-  assert_only_phase_params_changed(&app, params);
+  assert_eq!(app.world().resource::<ParticleSpec>().params, params);
 }
 
 #[test]
@@ -146,7 +160,7 @@ fn transition_ends_after_a_second_and_leaves_the_spec_alone() {
   app.update();
   assert_eq!(target(&app), None);
   assert_eq!(matrix(&app), to);
-  assert_only_phase_params_changed(&app, params);
+  assert_eq!(app.world().resource::<ParticleSpec>().params, params);
   frames(&mut app, 2);
   assert!(!app.world().resource::<Changed>().spec);
 }

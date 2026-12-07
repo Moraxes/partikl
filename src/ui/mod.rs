@@ -9,8 +9,8 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowMode};
 
 use crate::args::ProgramArgs;
 use crate::gpu::{
-  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollState, RuleParams, SIM_SPEED,
-  SamplingCap, Substeps,
+  MotionBlur, RenderQuality, RerollColors, RerollMatrix, RerollPhases, RerollState, RuleParams,
+  SIM_SPEED, SamplingCap, Substeps,
 };
 use crate::options::{RuleSchema, SimOptions, SimState};
 use crate::spec::ParticleSpec;
@@ -42,12 +42,17 @@ pub struct MainCamera {
   pub zoom_base: f32,
 }
 
-/// Napisy w prawym dolnym rogu: FPS i stan opcji symulacji. Przełączane klawiszem H.
+/// Napisy w prawym dolnym rogu (na półprzezroczystym tle): FPS i stan opcji symulacji.
+/// Przełączane klawiszem H.
 #[derive(Component)]
 pub struct Hud;
 
 /// Font napisów, wbudowany w binarkę (bez katalogu `assets` obok pliku wykonywalnego).
 const HUD_FONT: &[u8] = include_bytes!("../../assets/FiraMono-Regular.ttf");
+
+/// Tło napisów: ciemne i półprzezroczyste, żeby tekst był czytelny na jasnych cząstkach, a
+/// symulacja dalej prześwitywała.
+const HUD_BACKGROUND: Color = Color::srgba(0.0, 0.0, 0.0, 0.65);
 
 pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
   let font = fonts.add(Font::from_bytes(HUD_FONT.to_vec()));
@@ -56,15 +61,23 @@ pub fn init_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
     Text::new(""),
     TextFont {
       font: FontSource::Handle(font),
-      font_size: FontSize::Px(13.0),
+      font_size: FontSize::Px(15.0),
       ..Default::default()
     },
-    TextColor(WHITE.with_alpha(0.4).into()),
+    TextColor(WHITE.with_alpha(0.95).into()),
+    // Cień pod literami: krawędzie czytelne też tam, gdzie tło prześwituje jasno.
+    TextShadow {
+      offset: Vec2::splat(1.0),
+      color: Color::BLACK,
+    },
     TextLayout::justify(Justify::Right),
+    BackgroundColor(HUD_BACKGROUND),
     Node {
       position_type: PositionType::Absolute,
       right: Val::Px(12.0),
       bottom: Val::Px(10.0),
+      padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+      border_radius: BorderRadius::all(Val::Px(6.0)),
       ..Default::default()
     },
   ));
@@ -107,12 +120,13 @@ pub fn hud_text(
       )
     })
     .collect();
-  // Parametry faz (losowane klawiszem R) przy regułach z fazą (swarmalatory).
+  // Parametry faz (losowane klawiszem P, z nową macierzą też R) przy regułach z fazą
+  // (swarmalatory).
   let phases = params
     .filter(|_| schema.fields.iter().any(|f| f.name == "phase"))
     .map_or(String::new(), |p| {
       format!(
-        "J {:.2}  K {:.2}  spread {:.2}  R\n",
+        "J {:.2}  K {:.2}  spread {:.2}  P\n",
         p.phase_attraction, p.phase_coupling, p.frequency_spread
       )
     });
@@ -203,6 +217,7 @@ pub fn handle_keyboard_input(
   mut reroll_matrix: MessageWriter<RerollMatrix>,
   mut reroll_state: MessageWriter<RerollState>,
   mut reroll_colors: MessageWriter<RerollColors>,
+  mut reroll_phases: MessageWriter<RerollPhases>,
 ) {
   if keyboard.just_pressed(KeyCode::Space) {
     let new_state = match state.get() {
@@ -247,14 +262,20 @@ pub fn handle_keyboard_input(
       };
     }
   }
+  // R: nowa macierz, kolory i fazy (parametry i wartości), więc zachowanie zaczyna się od nowa.
   if keyboard.just_pressed(KeyCode::KeyR) {
     reroll_matrix.write(RerollMatrix);
+    reroll_phases.write(RerollPhases);
     reroll_colors.write(RerollColors {
       over: Duration::from_secs(4),
     });
   }
   if keyboard.just_pressed(KeyCode::KeyT) {
     reroll_state.write(RerollState);
+  }
+  // P: tylko fazy, przy tej samej macierzy.
+  if keyboard.just_pressed(KeyCode::KeyP) {
+    reroll_phases.write(RerollPhases);
   }
   if keyboard.just_pressed(KeyCode::KeyY) {
     reroll_colors.write(RerollColors {

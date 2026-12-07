@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
-/// Klawisze zajęte przez aplikację (jakość rysowania, ekran, HUD, losowanie macierzy, cząstek i
-/// kolorów); opcje reguł ich nie biorą.
-const RESERVED_KEYS: [char; 9] = ['A', 'B', 'C', 'F', 'H', 'R', 'S', 'T', 'Y'];
+/// Klawisze zajęte przez aplikację (jakość rysowania, ekran, HUD, losowanie macierzy, cząstek, faz
+/// i kolorów); opcje reguł ich nie biorą.
+const RESERVED_KEYS: [char; 10] = ['A', 'B', 'C', 'F', 'H', 'P', 'R', 'S', 'T', 'Y'];
 const DIRECTIVE: &str = "//@option";
 const FIELD_DIRECTIVE: &str = "//@field";
 const HUE_DIRECTIVE: &str = "//@hue";
@@ -105,7 +105,8 @@ impl FieldType {
   }
 }
 
-/// Wartość pola modelu na starcie i po losowaniu cząstek.
+/// Wartość pola modelu na starcie, po losowaniu cząstek (T) i po losowaniu faz (P, R; tylko pola
+/// `init=random` mają wtedy nowe wartości, reszta wraca do zera).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FieldInit {
   /// Zero (domyślnie).

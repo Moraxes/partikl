@@ -19,6 +19,9 @@
 //   params.phase_attraction=1 params.phase_coupling=-0.1     (rozszczepienie na kliny)
 //   params.phase_attraction=1 params.phase_coupling=-0.75 params.frequency_spread=0.5
 //                                                            (aktywny: wirujące, pulsujące kliny)
+//
+// Na żywo: P losuje J, K, rozrzut częstości i fazy od nowa przy tej samej macierzy (efekt faz
+// osobno), R robi to samo razem z nową macierzą. Wartości J, K i rozrzutu widać w HUD.
 
 //@option overlap key=O: unweighted, weighted=OVERLAP_WEIGHTED
 //@option overlap_damp key=D: off, force=OVERLAP_DAMP
