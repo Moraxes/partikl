@@ -625,19 +625,21 @@ fn hud_lists_reroll_keys() {
   assert!(!text.contains("new colors"), "{text}");
 }
 
-/// Backquote, 1 i 2 wybierają tryb rozmycia ruchu.
+/// Backquote przełącza rozmycie ruchu (elongation ↔ off); 1 i 2 nic nie robią.
 #[test]
-fn motion_blur_keys_select_mode() {
+fn backquote_toggles_motion_blur() {
   let mut app = input_app();
   app.add_systems(Update, handle_keyboard_input);
   app.update();
-  for (key, mode) in [
-    (KeyCode::Digit1, MotionBlur::Elongation),
-    (KeyCode::Digit2, MotionBlur::Accumulation),
-    (KeyCode::Backquote, MotionBlur::Off),
-  ] {
+  let mode = |app: &App| app.world().resource::<RenderQuality>().motion_blur;
+  let start = mode(&app);
+  for key in [KeyCode::Digit1, KeyCode::Digit2] {
     tap_key(&mut app, key);
-    assert_eq!(app.world().resource::<RenderQuality>().motion_blur, mode);
+    assert_eq!(mode(&app), start);
+  }
+  for expected in [start.toggled(), start] {
+    tap_key(&mut app, KeyCode::Backquote);
+    assert_eq!(mode(&app), expected);
   }
 }
 

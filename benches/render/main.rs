@@ -58,7 +58,7 @@ struct Args {
   /// Analityczne wygładzanie krawędzi w fragment shaderze (alpha blending), z MSAA 1.
   #[arg(long, value_delimiter = ',', default_value = "false")]
   aa: Vec<bool>,
-  /// Tryby motion blur: off, elongation (domyślny), accumulation (klawisze ` 1 2).
+  /// Tryby motion blur: off, elongation (domyślny), (klawisz `).
   #[arg(long, value_delimiter = ',', default_value = "elongation", value_parser = parse_blur)]
   blur: Vec<MotionBlur>,
   /// Katalog na zrzuty (PNG, pełny obraz) pierwszej klatki trybu `draw` każdego wariantu.
@@ -133,8 +133,7 @@ fn parse_blur(s: &str) -> Result<MotionBlur, String> {
   match s {
     "off" => Ok(MotionBlur::Off),
     "elongation" => Ok(MotionBlur::Elongation),
-    "accumulation" => Ok(MotionBlur::Accumulation),
-    other => Err(format!("{other}: off, elongation, accumulation")),
+    other => Err(format!("{other}: off, elongation")),
   }
 }
 
