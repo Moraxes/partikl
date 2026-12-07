@@ -41,3 +41,15 @@ pub const ALIGNMENT_RATE: f32 = 1.0;
 pub const TARGET_SPEED: f32 = 40.0;
 pub const DRIVE_RATE: f32 = 0.0;
 pub const FOV_COS: f32 = 0.86;
+
+// Parametry faz (swarmalatory, `rules/swarmalators.wesl`); wbudowane reguły ich nie czytają. Faza
+// jest w obrotach (1 = pełny cykl).
+/// J: przyciąganie z macierzy mnożone przez `1 + J·cos 2πΔθ` (podobne fazy przyciągają się
+/// mocniej przy J > 0, przeciwne przy J < 0).
+pub const PHASE_ATTRACTION: f32 = 0.0;
+/// K (1/s): sprzężenie faz z sąsiadami (Kuramoto), K > 0 synchronizuje, K < 0 rozsynchronizowuje.
+pub const PHASE_COUPLING: f32 = 0.0;
+/// ω (obr/s): częstość własna fazy.
+pub const NATURAL_FREQUENCY: f32 = 0.0;
+/// Rozrzut częstości między gatunkami (obr/s): ω gatunku s to `ω + spread·(s/(T−1) − ½)`.
+pub const FREQUENCY_SPREAD: f32 = 0.0;

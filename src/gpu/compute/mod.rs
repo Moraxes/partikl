@@ -104,6 +104,10 @@ pub struct RuleParams {
   pub target_speed: f32,
   pub drive_rate: f32,
   pub fov_cos: f32,
+  pub phase_attraction: f32,
+  pub phase_coupling: f32,
+  pub natural_frequency: f32,
+  pub frequency_spread: f32,
 }
 
 impl RuleParams {
@@ -125,6 +129,10 @@ impl RuleParams {
       self.target_speed,
       self.drive_rate,
       self.fov_cos,
+      self.phase_attraction,
+      self.phase_coupling,
+      self.natural_frequency,
+      self.frequency_spread,
     ];
     if finite.iter().any(|v| !v.is_finite()) {
       return Err("parametry reguł muszą być skończone".into());
@@ -173,6 +181,10 @@ impl Default for RuleParams {
       target_speed: TARGET_SPEED,
       drive_rate: DRIVE_RATE,
       fov_cos: FOV_COS,
+      phase_attraction: PHASE_ATTRACTION,
+      phase_coupling: PHASE_COUPLING,
+      natural_frequency: NATURAL_FREQUENCY,
+      frequency_spread: FREQUENCY_SPREAD,
     }
   }
 }

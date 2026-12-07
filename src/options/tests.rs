@@ -127,7 +127,8 @@ fn model_fields_have_wgsl_layout_and_limits() {
     [ModelField {
       name: "crowding".into(),
       ty: FieldType::F32,
-      shared: true
+      shared: true,
+      init: FieldInit::Zero,
     }]
   );
   assert_eq!((one.model_stride(), one.shared_bytes()), (4, 4));
@@ -150,6 +151,62 @@ fn model_fields_have_wgsl_layout_and_limits() {
     "//@field a: f32 sharedd",
     "//@field a: f32\n//@field a: u32",
     "//@field 1a: f32",
+  ] {
+    assert!(RuleSchema::parse(bad).is_err(), "{bad}");
+  }
+}
+
+#[test]
+fn random_init_is_parsed_in_any_order_and_only_for_f32() {
+  for line in [
+    "//@field phase: f32 shared init=random",
+    "//@field phase: f32 init=random shared",
+  ] {
+    let schema = RuleSchema::parse(line).unwrap();
+    assert_eq!(schema.fields[0].init, FieldInit::Random, "{line}");
+    assert!(schema.fields[0].shared, "{line}");
+  }
+  let private = RuleSchema::parse("//@field phase: f32 init=random").unwrap();
+  assert_eq!(
+    (private.fields[0].init, private.fields[0].shared),
+    (FieldInit::Random, false)
+  );
+  for bad in [
+    "//@field n: u32 init=random",
+    "//@field v: vec2f init=random",
+    "//@field a: f32 init=zero",
+    "//@field a: f32 init=random init=random",
+    "//@field a: f32 shared shared",
+  ] {
+    assert!(RuleSchema::parse(bad).is_err(), "{bad}");
+  }
+}
+
+#[test]
+fn field_offsets_follow_wgsl_layout() {
+  let schema =
+    RuleSchema::parse("//@field a: f32\n//@field b: vec2f\n//@field c: f32 shared").unwrap();
+  assert_eq!(schema.field_offsets().collect::<Vec<_>>(), [0, 8, 16]);
+  assert_eq!(schema.model_stride(), 24);
+}
+
+#[test]
+fn hue_names_an_f32_field() {
+  let schema = RuleSchema::parse(
+    "//@field n: u32\n//@field b: vec2f\n//@field phase: f32 shared init=random\n//@hue phase",
+  )
+  .unwrap();
+  assert_eq!(schema.hue.as_deref(), Some("phase"));
+  // u32 (0..4), vec2f (8..16), phase (16..20): słowo 4.
+  assert_eq!(schema.hue_word(), Some(4));
+  assert_eq!(
+    RuleSchema::parse("//@field a: f32").unwrap().hue_word(),
+    None
+  );
+  for bad in [
+    "//@hue phase",
+    "//@field n: u32\n//@hue n",
+    "//@field a: f32\n//@field b: f32\n//@hue a\n//@hue b",
   ] {
     assert!(RuleSchema::parse(bad).is_err(), "{bad}");
   }

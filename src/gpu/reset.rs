@@ -14,7 +14,7 @@ use super::{
 };
 use crate::args::ProgramArgs;
 use crate::loading::{LoadError, dump_timestamped_spec, generate_particle_spec};
-use crate::options::SimState;
+use crate::options::{RuleSchema, SimState};
 use crate::spec::{Interaction, ParticleSpec};
 
 /// Prośba o nową macierz sił.
@@ -225,6 +225,7 @@ fn reroll_state(
   mut buffers: ResMut<Assets<ShaderBuffer>>,
   mut palette: ResMut<Palette>,
   mut transition: ResMut<ColorTransition>,
+  schema: Res<RuleSchema>,
 ) {
   let n = sim.num_particles as usize;
   let types = sim.num_types as usize;
@@ -234,7 +235,7 @@ fn reroll_state(
   transition.0 = None;
   let mut writes = vec![(&sim.state, state_buffer(particles))];
   if sim.model_stride > 0 {
-    writes.push((&sim.model, model_buffer(n, sim.model_stride)));
+    writes.push((&sim.model, model_buffer(n, &schema, &mut rng)));
   }
   for (handle, buffer) in writes {
     if let Err(error) = buffers.insert(handle, buffer) {

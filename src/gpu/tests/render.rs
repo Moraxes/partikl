@@ -300,6 +300,7 @@ fn pause_freezes_interpolation_lag() {
   let handle = materials.add(ParticleMaterial {
     particles: Handle::default(),
     colors: Handle::default(),
+    model: Handle::default(),
     params: RenderParams {
       radius: 1.0,
       velocity_threshold: 0.0,
@@ -308,6 +309,8 @@ fn pause_freezes_interpolation_lag() {
       tick: DELTA_TIME as f32,
       motion_blur: 0,
       blur_scale: 1.0,
+      hue_word: crate::gpu::material::NO_HUE,
+      model_words: 0,
     },
     analytic_aa: false,
   });

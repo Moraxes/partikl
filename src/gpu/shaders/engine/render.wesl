@@ -8,6 +8,8 @@ import super::types::Particle;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<storage, read> particles: array<Particle>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var<storage, read> colors: array<vec4<f32>>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: RenderParams;
+// Model cząstek (pola z reguł) jako słowa, w kolejności `particles`; czytamy tylko pole odcienia.
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var<storage, read> model: array<u32>;
 
 // Obrzeże quada (w promieniach cząstki) na wygładzenie krawędzi: ok. 1 piksela przy promieniu
 // 4 pikseli.
@@ -21,7 +23,8 @@ struct Vertex {
 struct VertexOutput {
   @builtin(position) clip: vec4<f32>,
   @location(0) corner: vec2<f32>,
-  @location(1) @interpolate(flat) species: u32,
+  // Kolor cząstki (liniowy RGB): z palety gatunków albo z pola odcienia modelu.
+  @location(1) @interpolate(flat) color: vec3<f32>,
   // Wydłużenie elipsy (oś główna w promieniach), 1 dla okręgu. W trybie rozmycia 1: połowa
   // długości kernela (przemieszczenia w czasie ekspozycji) w promieniach, 0 dla okręgu.
   @location(2) @interpolate(flat) stretch: f32,
@@ -39,6 +42,28 @@ struct RenderParams {
   motion_blur: u32,
   // Skala rozmycia (`RenderQuality::blur_scale`): mnoży długość kernela w trybie 1.
   blur_scale: f32,
+  // Słowo pola odcienia w modelu cząstki (`//@hue` w regułach), `NO_HUE`: kolor z palety gatunków.
+  hue_word: u32,
+  // Słowa modelu na cząstkę.
+  model_words: u32,
+}
+
+const NO_HUE: u32 = 0xffffffffu;
+// Nasycenie i jasność koloru z odcienia (HSV, przestrzeń sRGB).
+const HUE_SATURATION: f32 = 0.75;
+const HUE_VALUE: f32 = 1.0;
+
+// Kolor cząstki `index`: odcień z pola modelu (część ułamkowa wartości to pełne koło barw) albo
+// kolor gatunku z palety.
+fn particle_color(index: u32, species: u32) -> vec3<f32> {
+  if params.hue_word == NO_HUE {
+    return colors[species].rgb;
+  }
+  let h = fract(bitcast<f32>(model[index * params.model_words + params.hue_word]));
+  // HSV → sRGB bez gałęzi, potem przybliżenie do liniowego (paleta też jest liniowa).
+  let k = fract(vec3<f32>(h) + vec3<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0;
+  let srgb = HUE_VALUE * mix(vec3<f32>(1.0), clamp(abs(k) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0)), HUE_SATURATION);
+  return pow(srgb, vec3<f32>(2.2));
 }
 
 const MOTION_BLUR_ELONGATION: u32 = 1u;
@@ -56,7 +81,8 @@ fn layer(index: u32) -> f32 {
 
 @vertex
 fn vertex(v: Vertex) -> VertexOutput {
-  let p = particles[u32(v.position.z)];
+  let index = u32(v.position.z);
+  let p = particles[index];
   let corner = v.position.xy;
   var velocity = p.vel * params.tick;
   if params.motion_blur == MOTION_BLUR_ELONGATION {
@@ -108,14 +134,14 @@ fn vertex(v: Vertex) -> VertexOutput {
   var out: VertexOutput;
   out.clip = view.clip_from_world * vec4<f32>(world, 0.5 * layer(p.id), 1.0);
   out.corner = corner * pad * extent;
-  out.species = p.species;
+  out.color = particle_color(index, p.species);
   out.stretch = stretch;
   return out;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-  let color = colors[in.species].rgb;
+  let color = in.color;
   var d = length(in.corner);
   var conv = 1.0;
   if params.motion_blur == MOTION_BLUR_ELONGATION {

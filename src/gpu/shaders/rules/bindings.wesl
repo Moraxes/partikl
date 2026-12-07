@@ -19,6 +19,11 @@ struct RuleParams {
   target_speed: f32,
   drive_rate: f32,
   fov_cos: f32,
+  // Fazy (swarmalatory, `rules/swarmalators.wesl`).
+  phase_attraction: f32,
+  phase_coupling: f32,
+  natural_frequency: f32,
+  frequency_spread: f32,
 }
 
 // Macierz sił `force_matrix[a * T + b]`: siła, z jaką typ `a` działa na typ `b`.
