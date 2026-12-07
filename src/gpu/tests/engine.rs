@@ -6,7 +6,7 @@ use super::*;
 fn layout_matches_wgsl() {
   assert_eq!(size_of::<GpuParticle>(), 24);
   assert_eq!(EngineUniforms::min_size().get(), 56);
-  assert_eq!(RuleParams::min_size().get(), 84);
+  assert_eq!(RuleParams::min_size().get(), 88);
 }
 
 #[test]
@@ -101,6 +101,7 @@ fn reach_is_the_largest_rule_radius_and_validate_caps_it() {
     assert!(error.contains("MAX_REACH"), "{error}");
   }
   assert!(with(|p| p.repulsion_length = f32::NAN).validate().is_err());
+  assert!(with(|p| p.phase_pull = f32::INFINITY).validate().is_err());
 }
 
 #[test]

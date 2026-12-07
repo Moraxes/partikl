@@ -109,6 +109,7 @@ pub struct RuleParams {
   pub natural_frequency: f32,
   pub frequency_spread: f32,
   pub repulsion_length: f32,
+  pub phase_pull: f32,
 }
 
 impl RuleParams {
@@ -160,6 +161,7 @@ impl RuleParams {
       self.natural_frequency,
       self.frequency_spread,
       self.repulsion_length,
+      self.phase_pull,
     ];
     if finite.iter().any(|v| !v.is_finite()) {
       return Err("parametry reguł muszą być skończone".into());
@@ -201,6 +203,7 @@ impl Default for RuleParams {
       natural_frequency: NATURAL_FREQUENCY,
       frequency_spread: FREQUENCY_SPREAD,
       repulsion_length: REPULSION_LENGTH,
+      phase_pull: PHASE_PULL,
     }
   }
 }

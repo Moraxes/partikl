@@ -6,6 +6,9 @@ use std::path::PathBuf;
 const N: usize = 100_000;
 /// Bok komórki lokalnego parametru porządku (mniej niż `vision_radius`, więc w komórce sąsiedzi).
 const ORDER_CELL: f32 = 20.0;
+/// Próg „wyraźnie dodatniego” ⟨cos Δθ⟩ bliskich sąsiadów po sortowaniu fazą (zmierzone po 10 s:
+/// ok. 0.89 z `kernel=paper`, 0.93 z `shell`; na starcie ok. 0).
+const PHASE_SORTED: f64 = 0.5;
 
 fn rules() -> RuleSource {
   RuleSource::File(
@@ -116,6 +119,117 @@ fn coupling_sign_decides_local_synchrony() {
   );
 }
 
+/// Świat jak ekran aplikacji (progi struktur kalibrowane przy nim).
+const APP_WORLD: Vec2 = Vec2::new(1512.0, 982.0);
+/// Promień „bliskich sąsiadów” w mierze sortowania faz.
+const CLOSE: f32 = 10.0;
+
+/// Jeden gatunek przyciągający się współczynnikiem 300, człon fazowy J = 2, bez sprzężenia faz
+/// (K = 0): o ruchu decyduje różnica faz, a fazy się nie zmieniają.
+fn phase_sorting_spec() -> ParticleSpec {
+  let mut spec = spec(&mut StdRng::seed_from_u64(5), 1);
+  spec.interactions[0].force_coeffs[0] = 300.0;
+  spec.params.phase_attraction = 2.0;
+  spec.params.phase_coupling = 0.0;
+  spec
+}
+
+fn app_world_harness(spec: ParticleSpec, kernel: &str) -> Option<Harness> {
+  let particles = initial_particles(N, 1, APP_WORLD, &mut StdRng::seed_from_u64(6));
+  let options = SimOptions::default().with("kernel", kernel);
+  Harness::with_rules(rules(), options, spec, particles, APP_WORLD)
+}
+
+/// Średnie cos 2πΔθ po parach bliższych niż `CLOSE` (po torusie świata `world`) i liczba par.
+fn close_pair_phase_alignment(state: &[GpuParticle], phases: &[f32], world: Vec2) -> (f64, usize) {
+  let cols = (world.x / CLOSE).floor() as usize;
+  let rows = (world.y / CLOSE).floor() as usize;
+  let cell_of = |pos: [f32; 2]| {
+    let x = (((pos[0] + world.x / 2.0) / world.x * cols as f32) as usize).min(cols - 1);
+    let y = (((pos[1] + world.y / 2.0) / world.y * rows as f32) as usize).min(rows - 1);
+    (x, y)
+  };
+  let mut cells = vec![Vec::new(); cols * rows];
+  for (i, p) in state.iter().enumerate() {
+    let (x, y) = cell_of(p.pos);
+    cells[y * cols + x].push(i);
+  }
+  let (mut sum, mut pairs) = (0.0f64, 0usize);
+  for (i, p) in state.iter().enumerate() {
+    let (x, y) = cell_of(p.pos);
+    for dy in [rows - 1, 0, 1] {
+      for dx in [cols - 1, 0, 1] {
+        for &j in &cells[(y + dy) % rows * cols + (x + dx) % cols] {
+          if j <= i {
+            continue;
+          }
+          let q = state[j].pos;
+          let mut d = Vec2::new(q[0] - p.pos[0], q[1] - p.pos[1]);
+          d.x -= world.x * (d.x / world.x).round();
+          d.y -= world.y * (d.y / world.y).round();
+          if d.length_squared() < CLOSE * CLOSE {
+            sum += (std::f64::consts::TAU * (phases[j] - phases[i]) as f64).cos();
+            pairs += 1;
+          }
+        }
+      }
+    }
+  }
+  (sum / pairs.max(1) as f64, pairs)
+}
+
+/// Faza sortuje położenie: przy J = 2 i K = 0 cząstki o podobnych fazach zbliżają się, więc bliscy
+/// sąsiedzi (< 10) mają po ok. 10 s średnie cos Δθ wyraźnie dodatnie, a na starcie bliskie 0.
+/// Sprawdzane dla `kernel=paper`; dla `shell` tylko raport (`--nocapture`).
+#[test]
+fn phase_term_sorts_neighbours_by_phase() {
+  let steps = (10.0 / DELTA_TIME).round() as u64;
+  for kernel in ["paper", "shell"] {
+    let Some(mut harness) = app_world_harness(phase_sorting_spec(), kernel) else {
+      return;
+    };
+    let (state, phases) = harness.run_with_model::<f32>(0);
+    let (start, start_pairs) = close_pair_phase_alignment(&state, &phases, APP_WORLD);
+    let (state, phases) = harness.run_with_model::<f32>(steps);
+    assert_invariants(&state, APP_WORLD, kernel);
+    let (end, end_pairs) = close_pair_phase_alignment(&state, &phases, APP_WORLD);
+    eprintln!(
+      "kernel={kernel}: ⟨cos Δθ⟩ bliskich par {start:.3} ({start_pairs} par) → {end:.3} ({end_pairs} par)"
+    );
+    if kernel == "paper" {
+      assert!(
+        start.abs() < 0.05,
+        "losowe fazy na starcie: ⟨cos Δθ⟩ = {start}"
+      );
+      assert!(
+        end > PHASE_SORTED,
+        "kernel=paper: faza nie posortowała sąsiadów, ⟨cos Δθ⟩ = {end}"
+      );
+    }
+    drop(harness);
+  }
+}
+
+/// `kernel=paper` kompiluje się i przy macierzy z aplikacji, J = 1, K = −0.75 i rozrzucie
+/// częstości (nastawa „aktywna”) zachowuje niezmienniki stanu.
+#[test]
+fn paper_kernel_keeps_invariants() {
+  let mut spec = crate::loading::generate_particle_spec(&mut StdRng::seed_from_u64(1), 3);
+  spec.params.phase_attraction = 1.0;
+  spec.params.phase_coupling = -0.75;
+  spec.params.frequency_spread = 0.5;
+  let particles = initial_particles(N, 3, APP_WORLD, &mut StdRng::seed_from_u64(2));
+  let options = SimOptions::default().with("kernel", "paper");
+  let Some(mut harness) = Harness::with_rules(rules(), options, spec, particles, APP_WORLD) else {
+    return;
+  };
+  for _ in 0..3 {
+    let (state, phases) = harness.run_with_model::<f32>(100);
+    assert_invariants(&state, APP_WORLD, "kernel=paper");
+    assert!(phases.iter().all(|p| (0.0..1.0).contains(p)));
+  }
+}
+
 /// Losowanie faz (P, R) daje od nowa losowe fazy i nowe parametry faz, bez ruszania pozycji
 /// cząstek i macierzy: po synchronizacji (wszystkie fazy zero) fazy znów pokrywają [0, 1).
 #[test]
@@ -221,7 +335,9 @@ fn model_words_randomize_only_marked_fields() {
 
 /// Klatki nastaw swarmalatorów do obejrzenia (bez okna): świat i obraz jak ekran aplikacji
 /// (1512×982), 100k cząstek, kolory z fazy. Dla każdej nastawy i macierzy (z aplikacji, ziarno 1,
-/// oraz jednolite przyciąganie) obraz PPM po `SWARM_SECONDS` (20) sekundach symulacji.
+/// oraz jednolite przyciąganie) obraz PPM po `SWARM_SECONDS` (20) sekundach symulacji: wszystkie
+/// nastawy z jądrem `shell` (`{macierz}-{nastawa}.ppm`) i sync, phase_wave, active z jądrem `paper`
+/// (`{macierz}-paper-{nastawa}.ppm`).
 ///
 /// `SWARM_OUT=/tmp/swarm gate-run --resource cargo --resource gpu -- cargo test --release swarmalator_frames -- --ignored --nocapture`
 #[test]
@@ -251,8 +367,15 @@ fn swarmalator_frames() {
   for row in &mut uniform.interactions {
     row.force_coeffs.iter_mut().for_each(|c| *c = 300.0);
   }
+  let runs = presets.iter().map(|&p| ("shell", p)).chain(
+    presets
+      .iter()
+      .filter(|p| ["sync", "phase_wave", "active"].contains(&p.0))
+      .map(|&p| ("paper", p)),
+  );
+  let runs: Vec<_> = runs.collect();
   for (matrix, base) in [("app", &app), ("uniform", &uniform)] {
-    for (name, j, k, spread) in presets {
+    for &(kernel, (name, j, k, spread)) in &runs {
       let mut spec = base.clone();
       spec.params.phase_attraction = j;
       spec.params.phase_coupling = k;
@@ -260,7 +383,7 @@ fn swarmalator_frames() {
       let particles = initial_particles(100_000, types, world, &mut StdRng::seed_from_u64(2));
       let Some(mut harness) = Harness::with_rules_render(
         rules(),
-        SimOptions::default(),
+        SimOptions::default().with("kernel", kernel),
         spec,
         particles,
         world,
@@ -279,7 +402,11 @@ fn swarmalator_frames() {
       }
       harness.step(seconds * (1.0 / DELTA_TIME).round() as u64);
       let pixels = harness.target_pixels();
-      let path = out.join(format!("{matrix}-{name}.ppm"));
+      let file_name = match kernel {
+        "shell" => format!("{matrix}-{name}.ppm"),
+        _ => format!("{matrix}-{kernel}-{name}.ppm"),
+      };
+      let path = out.join(file_name);
       let mut file = std::fs::File::create(&path).unwrap();
       write!(file, "P6\n{} {}\n255\n", size.x, size.y).unwrap();
       let rgb: Vec<u8> = pixels

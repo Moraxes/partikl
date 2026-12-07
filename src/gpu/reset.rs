@@ -162,8 +162,9 @@ fn advance_matrix_transition(
 }
 
 /// Zakresy losowania parametrów faz (swarmalatory): J, K (1/s) i rozrzut
-/// częstości (obr/s). Obejmują stany z pracy O'Keeffe'a (sync, async, fala fazowa, kliny, aktywny).
-const PHASE_ATTRACTION_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.5;
+/// częstości (obr/s). Obejmują stany z pracy O'Keeffe'a (sync, async, fala fazowa, kliny, aktywny);
+/// przy `phase_pull` = 300 człon fazowy sięga ±900, ponad typowe ±500 macierzy.
+const PHASE_ATTRACTION_RANGE: std::ops::RangeInclusive<f32> = -1.0..=3.0;
 const PHASE_COUPLING_RANGE: std::ops::RangeInclusive<f32> = -1.5..=1.5;
 const FREQUENCY_SPREAD_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
 

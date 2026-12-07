@@ -47,8 +47,8 @@ pub const FOV_COS: f32 = 0.86;
 
 // Parametry faz (swarmalatory, `rules/swarmalators.wesl`); wbudowane reguły ich nie czytają. Faza
 // jest w obrotach (1 = pełny cykl).
-/// J: przyciąganie z macierzy mnożone przez `1 + J·cos 2πΔθ` (podobne fazy przyciągają się
-/// mocniej przy J > 0, przeciwne przy J < 0).
+/// J: człon fazowy `PHASE_PULL·J·cos 2πΔθ` dodawany do współczynnika macierzy (podobne fazy
+/// przyciągają się mocniej przy J > 0, przeciwne przy J < 0).
 pub const PHASE_ATTRACTION: f32 = 0.0;
 /// K (1/s): sprzężenie faz z sąsiadami (Kuramoto), K > 0 synchronizuje, K < 0 rozsynchronizowuje.
 pub const PHASE_COUPLING: f32 = 0.0;
@@ -58,3 +58,6 @@ pub const NATURAL_FREQUENCY: f32 = 0.0;
 pub const FREQUENCY_SPREAD: f32 = 0.0;
 /// ρ: skala długości odpychania (jednostki świata); klawisze `[` `]` skalują ją razem z jądrem.
 pub const REPULSION_LENGTH: f32 = 10.0;
+/// Siła członu fazowego w jednostkach współczynników macierzy (typowy |c|): współczynnik pary to
+/// `c + phase_pull·J·cos 2πΔθ`, a w jądrze `paper` także skala odpychania 1/d.
+pub const PHASE_PULL: f32 = 300.0;

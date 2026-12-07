@@ -6,25 +6,33 @@
 //
 // Model: przyciąganie, separacja i rozsuwanie jak we wbudowanych regułach (bez wyrównania
 // i spójności stada), a do tego:
-//  - przyciąganie z macierzy razy `1 + J·cos 2πΔθ` (J = `phase_attraction`): przy J > 0 podobne
-//    fazy przyciągają się mocniej, a przeciwne słabiej (przy J > 1 odpychają), przy J < 0 odwrotnie;
+//  - współczynnik pary `c + P·J·cos 2πΔθ`: macierz plus człon fazowy jednakowy dla wszystkich par
+//    (J = `phase_attraction`, P = `phase_pull`, domyślnie 300, typowe |c|): przy J > 0 podobne
+//    fazy przyciągają się mocniej, a przeciwne słabiej (przy P·J > c odpychają), przy J < 0 odwrotnie;
+//  - jądro (opcja `kernel`, klawisz L): `shell` to trójkąt `kernel_middle ± kernel_width`
+//    (pierścień), `paper` to jądro z pracy obcięte do R = `kernel_middle + kernel_width`: każda para
+//    w R przyciąga z wagą 1 (kierunek jednostkowy razy współczynnik pary), a do tego odpycha
+//    z siłą P·ρ / max(d, `separation_radius`) (ρ = `repulsion_length`); równowaga stałego
+//    przyciągania z odpychaniem 1/d daje pierścienie i fale fazowe zamiast gęstych dysków;
 //  - faza: dθ/dt = ω_s + K/2π · ⟨sin 2πΔθ⟩ (K = `phase_coupling`, 1/s; średnia ważona liniowo
 //    malejąco z odległością w `vision_radius`); ω_s = `natural_frequency` +
 //    `frequency_spread`·(s/(T−1) − ½) dla gatunku s spośród T.
 //
-// Przykładowe nastawy (stany z pracy O'Keeffe'a; do strojenia):
+// Przykładowe nastawy (stany z pracy O'Keeffe'a, najwyraźniejsze z `kernel=paper`; do strojenia):
 //   params.phase_attraction=1 params.phase_coupling=1        (synchronizacja: plamy jednego koloru)
 //   params.phase_attraction=1 params.phase_coupling=-1       (asynchronia: kolory wymieszane)
 //   params.phase_attraction=1 params.phase_coupling=0        (fala fazowa: tęczowe pierścienie)
 //   params.phase_attraction=1 params.phase_coupling=-0.1     (rozszczepienie na kliny)
 //   params.phase_attraction=1 params.phase_coupling=-0.75 params.frequency_spread=0.5
 //                                                            (aktywny: wirujące, pulsujące kliny)
+// Siłę członu fazowego względem macierzy zmienia `params.phase_pull=…` (0: faza nie rusza cząstek).
 //
 // Na żywo: P losuje J, K, rozrzut częstości i fazy od nowa przy tej samej macierzy (efekt faz
 // osobno), R robi to samo razem z nową macierzą. Wartości J, K i rozrzutu widać w HUD.
 
 //@option overlap key=O: unweighted, weighted=OVERLAP_WEIGHTED
 //@option overlap_damp key=D: off, force=OVERLAP_DAMP
+//@option kernel key=L: shell, paper=KERNEL_PAPER
 
 //@field phase: f32 shared init=random
 //@hue phase
@@ -69,10 +77,11 @@ fn prepare_self(p: Particle, m: Model) -> RuleSelf {
 
 // -- akumulatory (sumy ważone wagą próbkowania) --
 
-// Przyciąganie (wszystkie gatunki w zasięgu jądra).
+// Przyciąganie (wszystkie gatunki w zasięgu jądra); w `kernel=paper` także odpychanie 1/d.
 struct AttractionAcc {
-  // [1] Σ coeff · h · dir: kierunki do sąsiadów ważone jądrem i współczynnikiem macierzy typów;
-  // znak `coeff`: przyciąga (+) / odpycha (−), dopiero `attraction_scale` daje j/s².
+  // [1] Σ coeff · h · dir: kierunki do sąsiadów ważone jądrem i współczynnikiem pary (macierz plus
+  // człon fazowy); znak `coeff`: przyciąga (+) / odpycha (−), dopiero `attraction_scale` daje j/s².
+  // W `kernel=paper` h = 1 w R, a od `coeff` odejmuje się odpychanie P·ρ / max(d, separation_radius).
   pull_sum: vec2<f32>,
   // [1] Σ h: łączna waga jądra; mianownik średniej.
   kernel_weight_sum: f32,
@@ -122,8 +131,18 @@ fn accum_init() -> RuleAccum {
 
 fn attraction_pair(acc: AttractionAcc, g: nd::PairGeom, coeff: f32, weight: f32) -> AttractionAcc {
   let u = rule_params;
-  let h = nd::hat(g.dist, u.kernel_middle, u.kernel_width);
-  return AttractionAcc(acc.pull_sum + weight * coeff * h * g.dir, acc.kernel_weight_sum + weight * h);
+  @if(KERNEL_PAPER) {
+    // Stałe przyciąganie w R i odpychanie 1/d (ograniczone z dołu promieniem separacji).
+    if !nd::inside(g.dist, u.kernel_middle + u.kernel_width) {
+      return acc;
+    }
+    let repel = u.phase_pull * u.repulsion_length / max(g.dist, u.separation_radius);
+    return AttractionAcc(acc.pull_sum + weight * (coeff - repel) * g.dir, acc.kernel_weight_sum + weight);
+  }
+  @else {
+    let h = nd::hat(g.dist, u.kernel_middle, u.kernel_width);
+    return AttractionAcc(acc.pull_sum + weight * coeff * h * g.dir, acc.kernel_weight_sum + weight * h);
+  }
 }
 
 fn separation_pair(acc: SeparationAcc, g: nd::PairGeom, weight: f32) -> SeparationAcc {
@@ -164,7 +183,8 @@ fn overlap_pair(acc: OverlapAcc, g: nd::PairGeom, weight: f32) -> OverlapAcc {
 fn pair_interact(self_p: Particle, other: Neighbour, delta: vec2<f32>, dist_sq: f32, rule_self: RuleSelf, weight: f32, accum: ptr<function, RuleAccum>) {
   let g = nd::pair_geom(delta, dist_sq);
   let dphase = TAU * (other.phase - rule_self.phase);
-  let coeff = coeff_for(rule_self.coeffs, other.species) * (1.0 + rule_params.phase_attraction * cos(dphase));
+  let phase_term = rule_params.phase_pull * rule_params.phase_attraction * cos(dphase);
+  let coeff = coeff_for(rule_self.coeffs, other.species) + phase_term;
   (*accum).attraction = attraction_pair((*accum).attraction, g, coeff, weight);
   (*accum).separation = separation_pair((*accum).separation, g, weight);
   (*accum).phase = phase_pair((*accum).phase, g, sin(dphase), weight);
