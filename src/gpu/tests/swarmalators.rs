@@ -188,3 +188,78 @@ fn model_words_randomize_only_marked_fields() {
     [0]
   );
 }
+
+/// Klatki nastaw swarmalatorów do obejrzenia (bez okna): świat i obraz jak ekran aplikacji
+/// (1512×982), 100k cząstek, kolory z fazy. Dla każdej nastawy i macierzy (z aplikacji, ziarno 1,
+/// oraz jednolite przyciąganie) obraz PPM po `SWARM_SECONDS` (20) sekundach symulacji.
+///
+/// `SWARM_OUT=/tmp/swarm gate-run --resource cargo --resource gpu -- cargo test --release swarmalator_frames -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn swarmalator_frames() {
+  use std::io::Write as _;
+  let Ok(out) = std::env::var("SWARM_OUT") else {
+    eprintln!("SWARM_OUT nie ustawione, pomijam");
+    return;
+  };
+  let out = PathBuf::from(out);
+  std::fs::create_dir_all(&out).unwrap();
+  let seconds: u64 = std::env::var("SWARM_SECONDS").map_or(20, |s| s.parse().unwrap());
+  let size = UVec2::new(1512, 982);
+  let world = size.as_vec2();
+  // (nazwa, J, K, rozrzut ω)
+  let presets = [
+    ("sync", 1.0, 1.0, 0.0),
+    ("async", 1.0, -1.0, 0.0),
+    ("phase_wave", 1.0, 0.0, 0.0),
+    ("splintered", 1.0, -0.1, 0.0),
+    ("active", 1.0, -0.75, 0.5),
+  ];
+  let types = 3;
+  let app = crate::loading::generate_particle_spec(&mut StdRng::seed_from_u64(1), types);
+  let mut uniform = app.clone();
+  for row in &mut uniform.interactions {
+    row.force_coeffs.iter_mut().for_each(|c| *c = 300.0);
+  }
+  for (matrix, base) in [("app", &app), ("uniform", &uniform)] {
+    for (name, j, k, spread) in presets {
+      let mut spec = base.clone();
+      spec.params.phase_attraction = j;
+      spec.params.phase_coupling = k;
+      spec.params.frequency_spread = spread;
+      let particles = initial_particles(100_000, types, world, &mut StdRng::seed_from_u64(2));
+      let Some(mut harness) = Harness::with_rules_render(
+        rules(),
+        SimOptions::default(),
+        spec,
+        particles,
+        world,
+        Offscreen {
+          size,
+          quality: RenderQuality::default(),
+          app_colors: true,
+          real_time: false,
+        },
+      ) else {
+        eprintln!("brak GPU, pomijam");
+        return;
+      };
+      for _ in 0..6 {
+        harness.update();
+      }
+      harness.step(seconds * (1.0 / DELTA_TIME).round() as u64);
+      let pixels = harness.target_pixels();
+      let path = out.join(format!("{matrix}-{name}.ppm"));
+      let mut file = std::fs::File::create(&path).unwrap();
+      write!(file, "P6\n{} {}\n255\n", size.x, size.y).unwrap();
+      let rgb: Vec<u8> = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+      file.write_all(&rgb).unwrap();
+      eprintln!("{}", path.display());
+    }
+  }
+}
